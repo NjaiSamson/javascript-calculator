@@ -7,8 +7,9 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const PAGE_URL = pathToFileURL(path.join(__dirname, '..', 'pages', 'index.html')).href
+const STARTUP_TIMEOUT_MS = 15000
 
-const BROWSERS = [
+const BROWSER_LOCATIONS = [
     process.env.CHROME_PATH,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -17,140 +18,145 @@ const BROWSERS = [
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
 ].filter(Boolean)
-const browserPath = BROWSERS.find((p) => fs.existsSync(p))
+const browserPath = BROWSER_LOCATIONS.find((location) => fs.existsSync(location))
 
-async function launch() {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'calc-browser-'))
-    const chrome = spawn(browserPath, [
-        '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`,
+async function launchBrowser() {
+    const profileFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'calculator-browser-'))
+    const browserProcess = spawn(browserPath, [
+        '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profileFolder}`,
         '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank',
     ])
-    const wsUrl = await new Promise((resolve, reject) => {
-        let output = ''
-        const timer = setTimeout(() => reject(new Error('Browser did not start:\n' + output)), 15000)
-        chrome.stderr.on('data', (chunk) => {
-            output += chunk
-            const match = /DevTools listening on (ws:\/\/\S+)/.exec(output)
+    const debuggerUrl = await new Promise((resolve, reject) => {
+        let browserOutput = ''
+        const timer = setTimeout(() => reject(new Error('Browser did not start:\n' + browserOutput)), STARTUP_TIMEOUT_MS)
+        browserProcess.stderr.on('data', (chunk) => {
+            browserOutput += chunk
+            const match = /DevTools listening on (ws:\/\/\S+)/.exec(browserOutput)
             if (match) { clearTimeout(timer); resolve(match[1]) }
         })
-        chrome.on('error', reject)
+        browserProcess.on('error', reject)
     })
 
-    const socket = new WebSocket(wsUrl)
+    const socket = new WebSocket(debuggerUrl)
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
 
-    let nextId = 0
+    let lastCommandId = 0
     let sessionId
-    const pending = new Map()
-    const listeners = []
-    const errors = []
+    const waitingCommands = new Map()
+    const eventListeners = []
+    const pageErrors = []
 
     socket.onmessage = (event) => {
-        const msg = JSON.parse(event.data)
-        if (msg.id && pending.has(msg.id)) {
-            const { resolve, reject } = pending.get(msg.id)
-            pending.delete(msg.id)
-            msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result)
+        const message = JSON.parse(event.data)
+        if (message.id && waitingCommands.has(message.id)) {
+            const { resolve, reject } = waitingCommands.get(message.id)
+            waitingCommands.delete(message.id)
+            message.error ? reject(new Error(message.error.message)) : resolve(message.result)
         } else {
-            listeners.slice().forEach((listener) => listener(msg))
+            eventListeners.slice().forEach((listener) => listener(message))
         }
     }
 
-    function send(method, params = {}) {
-        const id = ++nextId
+    function sendCommand(method, params = {}) {
+        const id = ++lastCommandId
         socket.send(JSON.stringify({ id, method, params, sessionId }))
-        return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+        return new Promise((resolve, reject) => waitingCommands.set(id, { resolve, reject }))
     }
 
-    function waitFor(method) {
+    function waitForEvent(method) {
         return new Promise((resolve) => {
-            const listener = (msg) => {
-                if (msg.method !== method) return
-                listeners.splice(listeners.indexOf(listener), 1)
-                resolve(msg.params)
+            const listener = (message) => {
+                if (message.method !== method) return
+                eventListeners.splice(eventListeners.indexOf(listener), 1)
+                resolve(message.params)
             }
-            listeners.push(listener)
+            eventListeners.push(listener)
         })
     }
 
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-    ;({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }))
+    const { targetId } = await sendCommand('Target.createTarget', { url: 'about:blank' })
+    ;({ sessionId } = await sendCommand('Target.attachToTarget', { targetId, flatten: true }))
 
     // Collect anything that goes wrong on the page
-    listeners.push((msg) => {
-        if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails.exception?.description || 'exception')
-        if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push('console.error')
-        if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') errors.push(`${msg.params.entry.text} ${msg.params.entry.url || ''}`)
+    eventListeners.push((message) => {
+        const { method, params } = message
+        if (method === 'Runtime.exceptionThrown') pageErrors.push(params.exceptionDetails.exception?.description || 'exception')
+        if (method === 'Runtime.consoleAPICalled' && params.type === 'error') pageErrors.push('console.error')
+        if (method === 'Log.entryAdded' && params.entry.level === 'error') pageErrors.push(`${params.entry.text} ${params.entry.url || ''}`)
     })
-    await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Log.enable')])
+    await Promise.all([sendCommand('Page.enable'), sendCommand('Runtime.enable'), sendCommand('Log.enable')])
 
+    /** Runs JavaScript in the page and returns its result. */
     async function evaluate(expression) {
-        const { result, exceptionDetails } = await send('Runtime.evaluate', {
+        const { result, exceptionDetails } = await sendCommand('Runtime.evaluate', {
             expression, returnByValue: true, awaitPromise: true,
         })
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text)
         return result.value
     }
 
-    async function open(width = 400, height = 860, { mobile = false, clearStorage = true } = {}) {
-        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
-        if (clearStorage) {
-            await send('Storage.clearDataForOrigin', { origin: 'file://', storageTypes: 'local_storage' }).catch(() => {})
-        }
-        const loaded = waitFor('Page.loadEventFired')
-        await send('Page.navigate', { url: PAGE_URL })
+    /** Opens the calculator at this screen size, with saved state cleared unless asked not to. */
+    async function openPage(width = 400, height = 860, { mobile = false, clearStorage = true } = {}) {
+        await sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+        const loaded = waitForEvent('Page.loadEventFired')
+        await sendCommand('Page.navigate', { url: PAGE_URL })
         await loaded
         if (clearStorage) {
             await evaluate('localStorage.clear()')
-            const reloaded = waitFor('Page.loadEventFired')
-            await send('Page.reload')
+            const reloaded = waitForEvent('Page.loadEventFired')
+            await sendCommand('Page.reload')
             await reloaded
         }
     }
 
-    // Clicks the middle of a key. Arrow-pad wedges cover the whole pad, so they're clicked on their arrow.
-    async function click(...keys) {
+    /** Clicks keys by their data-key. Arrow-pad wedges cover the whole pad, so they're clicked on their arrow. */
+    async function clickKeys(...keys) {
         for (const key of keys) {
             const point = await evaluate(`(() => {
-                const el = document.querySelector('[data-key="${key}"]')
-                if (!el) return null
-                const r = (el.classList.contains('pad') ? el.querySelector('i') : el).getBoundingClientRect()
-                return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+                const button = document.querySelector('[data-key="${key}"]')
+                if (!button) return null
+                const target = button.classList.contains('arrow') ? button.querySelector('i') : button
+                const box = target.getBoundingClientRect()
+                return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
             })()`)
             if (!point) throw new Error(`No key ${key}`)
             for (const type of ['mousePressed', 'mouseReleased']) {
-                await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+                await sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
             }
         }
     }
 
-    // Real key presses. modifiers: 2 = Ctrl
-    async function type(keys, modifiers = 0) {
+    /** Presses real keyboard keys. modifiers: 2 = Ctrl */
+    async function typeKeys(keys, modifiers = 0) {
         for (const key of keys) {
             const text = key.length === 1 && !modifiers ? key : undefined
-            await send('Input.dispatchKeyEvent', { type: 'keyDown', key, text, modifiers })
-            await send('Input.dispatchKeyEvent', { type: 'keyUp', key, modifiers })
+            await sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, text, modifiers })
+            await sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, modifiers })
         }
     }
 
-    const screen = () => evaluate(`({
-        input: document.getElementById('lcd-input').textContent,
-        output: document.getElementById('lcd-output').textContent,
-        menu: document.getElementById('lcd-menu').hidden ? null : document.getElementById('lcd-menu').textContent,
-    })`)
+    /** What the calculator screen shows right now. */
+    const readScreen = () => evaluate(`(() => {
+        const menu = document.getElementById('screen-menu')
+        return {
+            expression: document.getElementById('screen-expression').textContent,
+            answer: document.getElementById('screen-answer').textContent,
+            menu: menu.hidden ? null : menu.textContent,
+        }
+    })()`)
 
-    async function screenshot(file) {
-        const { data } = await send('Page.captureScreenshot', { format: 'png' })
+    async function saveScreenshot(file) {
+        const { data } = await sendCommand('Page.captureScreenshot', { format: 'png' })
         fs.writeFileSync(file, Buffer.from(data, 'base64'))
     }
 
     function close() {
-        try { socket.close() } catch {}
-        chrome.kill()
-        try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }) } catch {}
+        try { socket.close() } catch { /* already closed */ }
+        browserProcess.kill()
+        try { fs.rmSync(profileFolder, { recursive: true, force: true, maxRetries: 3 }) } catch { /* left for the OS to clean */ }
     }
 
-    return { send, evaluate, open, click, type, screen, screenshot, close, errors }
+    return { sendCommand, evaluate, openPage, clickKeys, typeKeys, readScreen, saveScreenshot, close, pageErrors }
 }
 
-module.exports = { launch, browserPath, PAGE_URL }
+module.exports = { launchBrowser, browserPath, PAGE_URL }

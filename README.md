@@ -156,7 +156,7 @@ package.json                         Test scripts
 
 The three calculator scripts have no DOM code, so they run in the browser (as the globals `CalculatorHelpers`, `BasicCalculator` and `ScientificCalculator`) and in Node (with `require`). They're loaded in that order.
 
-The scientific calculator is the basic one plus an extension: `BasicCalculator.extend({...})` takes extra tokens, keys, maths functions, commands, menus and answer views. The page passes key names to `calc.press(key)`, then draws the result of `calc.getDisplay()`.
+The scientific calculator is the basic one plus an extension: `BasicCalculator.extend({...})` takes extra tokens, keys, maths functions, commands, menus and answer views. The page passes key names to `calculator.press(key)` (for example `press('sine')` or `press('memoryPlus')`), then draws the result of `calculator.getDisplay()`.
 
 ## Tests
 

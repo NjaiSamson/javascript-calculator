@@ -3,760 +3,820 @@
  * Ans, M+ and M−, history and errors.
  *
  * scientific-calculator.js builds on it with extend(), which takes extra tokens, keys,
- * maths, commands, menus and answer views. See build() for what an extension can add.
+ * maths, commands, menus and answer views. See buildCalculator() for what an extension can add.
  */
 (function (root) {
     'use strict'
 
-    const H = typeof require === 'function' ? require('./calculator-helpers.js') : root.CalculatorHelpers
-    const { CalcError, round, check, toFraction, escapeHtml, numberParts, fractionParts, partsToText, partsToHtml } = H
+    const Helpers = typeof require === 'function' ? require('./calculator-helpers.js') : root.CalculatorHelpers
+    const {
+        CalculatorError, roundToPrecision, ensureValid, toFraction, escapeHtml, textPart, lineBreakPart,
+        numberToParts, fractionToParts, partsToText, partsToHtml,
+    } = Helpers
 
-    const MAX_TOKENS = 99
-    const HISTORY_SIZE = 30
-    const UNDO_SIZE = 50
+    const LONGEST_EXPRESSION = 99       // tokens
+    const HISTORY_LENGTH = 30
+    const UNDO_STEPS = 50
 
     // Pressed first, these carry on from Ans: + 5 becomes Ans+5
-    const CONTINUES = ['op', 'frac', 'pow', 'post']
+    const KINDS_THAT_CONTINUE = ['operator', 'fraction', 'power', 'postfix']
     // After these, − means a negative sign
-    const EXPECTS_VALUE = ['op', 'frac', 'neg', 'pow', 'func', 'lparen', 'comma', 'exp']
+    const KINDS_BEFORE_A_NUMBER = ['operator', 'fraction', 'negative', 'power', 'function', 'openBracket', 'comma', 'timesTenPower']
 
     const BASIC = {
-        // [kind, ids, text]. Every key press adds one token, so DEL removes "sin(" in one go.
+        // [kind, ids, text shown]. Every key press adds one token, so DEL removes "sin(" in one go.
         tokens: [
             ['digit', ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']],
-            ['dot', ['.']],
-            ['op', ['+', '−', '×', '÷']],
-            ['frac', ['⌟']],
-            ['neg', ['neg'], '-'],
-            ['post', ['%']],
-            ['lparen', ['(']],
-            ['rparen', [')']],
-            ['const', ['Ans']],
+            ['decimalPoint', ['.']],
+            ['operator', ['+', '−', '×', '÷']],
+            ['fraction', ['⌟']],
+            ['negative', ['negative'], '-'],
+            ['postfix', ['%']],
+            ['openBracket', ['(']],
+            ['closeBracket', [')']],
+            ['constant', ['Ans']],
         ],
         // What each key does on its own, after SHIFT and after ALPHA.
-        // 'ins:x' types token x, anything else is a command.
+        // 'type:x' types token x, anything else is a command.
         keys: {
-            shift: {}, alpha: {},
-            up: { normal: 'up' }, down: { normal: 'down' }, left: { normal: 'left' }, right: { normal: 'right' },
-            on: { normal: 'on' },
-            frac: { normal: 'ins:⌟', shift: 'ins:⌟' },
-            neg: { normal: 'ins:neg' },
-            lparen: { normal: 'ins:(' },
-            rparen: { normal: 'ins:)' },
-            sd: { normal: 'sd', shift: 'mixed' },
-            mplus: { normal: 'mplus', shift: 'mminus' },
-            7: { normal: 'ins:7' }, 8: { normal: 'ins:8' }, 9: { normal: 'ins:9', shift: 'reset' },
-            del: { normal: 'del', shift: 'ins-mode', alpha: 'undo' },
-            ac: { normal: 'ac', shift: 'off' },
-            4: { normal: 'ins:4' }, 5: { normal: 'ins:5' }, 6: { normal: 'ins:6' },
-            mul: { normal: 'ins:×' },
-            div: { normal: 'ins:÷' },
-            1: { normal: 'ins:1' }, 2: { normal: 'ins:2' }, 3: { normal: 'ins:3' },
-            add: { normal: 'ins:+' },
-            sub: { normal: 'ins:−' },
-            0: { normal: 'ins:0' },
-            dot: { normal: 'ins:.' },
-            ans: { normal: 'ins:Ans', shift: 'ins:%' },
-            equals: { normal: 'equals', shift: 'approx' },
+            shift: {},
+            alpha: {},
+            up: { normal: 'historyBack' },
+            down: { normal: 'historyForward' },
+            left: { normal: 'cursorLeft' },
+            right: { normal: 'cursorRight' },
+            on: { normal: 'powerOn' },
+            fraction: { normal: 'type:⌟', shift: 'type:⌟' },
+            negative: { normal: 'type:negative' },
+            openBracket: { normal: 'type:(' },
+            closeBracket: { normal: 'type:)' },
+            fractionDecimal: { normal: 'fractionDecimal', shift: 'mixedFraction' },
+            memoryPlus: { normal: 'memoryPlus', shift: 'memoryMinus' },
+            7: { normal: 'type:7' },
+            8: { normal: 'type:8' },
+            9: { normal: 'type:9', shift: 'confirmReset' },
+            delete: { normal: 'delete', shift: 'toggleOverwrite', alpha: 'undo' },
+            allClear: { normal: 'allClear', shift: 'powerOff' },
+            4: { normal: 'type:4' },
+            5: { normal: 'type:5' },
+            6: { normal: 'type:6' },
+            multiply: { normal: 'type:×' },
+            divide: { normal: 'type:÷' },
+            1: { normal: 'type:1' },
+            2: { normal: 'type:2' },
+            3: { normal: 'type:3' },
+            add: { normal: 'type:+' },
+            subtract: { normal: 'type:−' },
+            0: { normal: 'type:0' },
+            decimalPoint: { normal: 'type:.' },
+            answer: { normal: 'type:Ans', shift: 'type:%' },
+            equals: { normal: 'equals', shift: 'approximate' },
         },
         keyboard: {
-            '.': ['dot'], ',': ['dot'], '+': ['add'], '-': ['sub'], '*': ['mul'], x: ['mul'], X: ['mul'],
-            '/': ['div'], '(': ['lparen'], ')': ['rparen'], '%': ['shift', 'ans'],
-            Enter: ['equals'], '=': ['equals'], Backspace: ['del'], Escape: ['ac'], Delete: ['ac'],
-            ArrowLeft: ['left'], ArrowRight: ['right'], ArrowUp: ['up'], ArrowDown: ['down'], a: ['ans'],
+            '.': ['decimalPoint'], ',': ['decimalPoint'], '+': ['add'], '-': ['subtract'],
+            '*': ['multiply'], x: ['multiply'], X: ['multiply'], '/': ['divide'],
+            '(': ['openBracket'], ')': ['closeBracket'], '%': ['shift', 'answer'],
+            Enter: ['equals'], '=': ['equals'], Backspace: ['delete'], Escape: ['allClear'], Delete: ['allClear'],
+            ArrowLeft: ['left'], ArrowRight: ['right'], ArrowUp: ['up'], ArrowDown: ['down'], a: ['answer'],
         },
-        postfix: { '%': (v) => v / 100 },
-        settings: { format: { type: 'norm', n: 2 }, output: 'fraction', mixed: false, separator: true },
+        postfixOperators: { '%': (value) => value / 100 },
+        settings: {
+            numberFormat: { style: 'normal2', digits: 0 },
+            resultFormat: 'fraction',
+            mixedFractions: false,
+            digitSeparator: true,
+        },
     }
 
-    const HOOK_MAPS = ['keyboard', 'binary', 'powers', 'postfix', 'constants', 'functions', 'renderers', 'commands', 'modes', 'views', 'settings']
+    const EXTENSION_TABLES = [
+        'keyboard', 'binaryOperators', 'powers', 'postfixOperators', 'constants', 'functions',
+        'renderers', 'commands', 'modes', 'views', 'settings',
+    ]
 
-    function combine(ext) {
-        const cfg = { ...ext }
-        HOOK_MAPS.forEach((name) => { cfg[name] = { ...BASIC[name], ...ext[name] } })
-        cfg.tokens = [...BASIC.tokens, ...(ext.tokens || [])]
-        cfg.keys = {}
-        for (const keys of [BASIC.keys, ext.keys || {}]) {
-            for (const [key, layers] of Object.entries(keys)) cfg.keys[key] = { ...cfg.keys[key], ...layers }
+    function combineWithBasic(extension) {
+        const config = { ...extension }
+        EXTENSION_TABLES.forEach((name) => { config[name] = { ...BASIC[name], ...extension[name] } })
+        config.tokens = [...BASIC.tokens, ...(extension.tokens || [])]
+        config.keys = {}
+        for (const keys of [BASIC.keys, extension.keys || {}]) {
+            for (const [key, layers] of Object.entries(keys)) config.keys[key] = { ...config.keys[key], ...layers }
         }
-        cfg.variables = [...new Set([...(ext.variables || []), 'M'])]
-        return cfg
+        config.variables = [...new Set([...(extension.variables || []), 'M'])]
+        return config
     }
 
-    // Joins digits, dots and ×10^ into numbers
-    function lex(tokens, kindOf) {
-        const out = []
+    // Joins digits, decimal points and ×10^ into numbers
+    function groupNumbers(tokens, kindOf) {
+        const lexemes = []
         let i = 0
-        const kindAt = (j) => (j < tokens.length ? kindOf(tokens[j]) : null)
+        const kindAt = (index) => (index < tokens.length ? kindOf(tokens[index]) : null)
         while (i < tokens.length) {
             const kind = kindAt(i)
-            if (kind === 'digit' || kind === 'dot' || kind === 'exp') {
+            if (kind === 'digit' || kind === 'decimalPoint' || kind === 'timesTenPower') {
                 const start = i
-                let mant = ''
-                while (kindAt(i) === 'digit' || kindAt(i) === 'dot') mant += tokens[i++]
-                if (mant.split('.').length > 2) throw new CalcError('Syntax', start + mant.lastIndexOf('.'))
-                let text = mant === '.' ? '0' : mant || '1'
-                if (tokens[i] === 'exp') {
+                let mantissa = ''
+                while (kindAt(i) === 'digit' || kindAt(i) === 'decimalPoint') mantissa += tokens[i++]
+                if (mantissa.split('.').length > 2) throw new CalculatorError('Syntax', start + mantissa.lastIndexOf('.'))
+                let numberText = mantissa === '.' ? '0' : mantissa || '1'
+                if (tokens[i] === 'timesTenPower') {
                     i++
                     let sign = ''
-                    if (tokens[i] === 'neg' || tokens[i] === '−') { sign = '-'; i++ }
-                    let digits = ''
-                    while (kindAt(i) === 'digit') digits += tokens[i++]
-                    if (!digits) throw new CalcError('Syntax', i)
-                    text += 'e' + sign + digits
+                    if (tokens[i] === 'negative' || tokens[i] === '−') { sign = '-'; i++ }
+                    let exponentDigits = ''
+                    while (kindAt(i) === 'digit') exponentDigits += tokens[i++]
+                    if (!exponentDigits) throw new CalculatorError('Syntax', i)
+                    numberText += 'e' + sign + exponentDigits
                 }
-                out.push({ type: 'num', v: Number(text), pos: start })
+                lexemes.push({ type: 'number', value: Number(numberText), position: start })
                 continue
             }
-            out.push({ type: kind, v: tokens[i], pos: i })
+            lexemes.push({ type: kind, value: tokens[i], position: i })
             i++
         }
-        return out
+        return lexemes
     }
 
-    function makeEvaluator(cfg, kindOf) {
+    function makeEvaluator(config, kindOf) {
         /**
          * Works out an expression. Priority, highest first: brackets and functions, postfix (x² %),
          * powers and roots, fractions, implied multiplication (2π), (−), nPr nCr, × ÷, then + −.
-         * @returns {{ value: number } | { pair: number[], labels: string[], store?: object }}
-         * @throws {CalcError}
+         * @returns {{ value: number } | { pair: number[], labels: string[], saveTo?: object }}
+         * @throws {CalculatorError}
          */
-        return function evaluate(tokens, env = {}) {
-            const ctx = { ans: 0, vars: {}, random: Math.random, format: { type: 'norm', n: 2 }, ...env }
-            const lexemes = lex(tokens, kindOf)
+        return function evaluate(tokens, environment = {}) {
+            const context = {
+                answer: 0,
+                variables: {},
+                random: Math.random,
+                numberFormat: { style: 'normal2', digits: 0 },
+                ...environment,
+            }
+            const lexemes = groupNumbers(tokens, kindOf)
             let i = 0
 
-            const at = (type, v) => i < lexemes.length && lexemes[i].type === type && (v === undefined || lexemes[i].v === v)
-            const posHere = () => (i < lexemes.length ? lexemes[i].pos : tokens.length)
-            const syntax = (pos = posHere()) => { throw new CalcError('Syntax', pos) }
+            const isAt = (type, value) =>
+                i < lexemes.length && lexemes[i].type === type && (value === undefined || lexemes[i].value === value)
+            const currentPosition = () => (i < lexemes.length ? lexemes[i].position : tokens.length)
+            const throwSyntaxError = (position = currentPosition()) => { throw new CalculatorError('Syntax', position) }
 
             // The grammar, lowest priority first
-            function expression() {
-                let v = product()
-                while (at('op', '+') || at('op', '−')) {
-                    const { v: op, pos } = lexemes[i++]
-                    const r = product()
-                    v = check(op === '+' ? v + r : v - r, pos)
+            function sum() {
+                let value = product()
+                while (isAt('operator', '+') || isAt('operator', '−')) {
+                    const { value: operator, position } = lexemes[i++]
+                    const right = product()
+                    value = ensureValid(operator === '+' ? value + right : value - right, position)
                 }
-                return v
+                return value
             }
 
             function product() {
-                let v = arrangement()
-                while (at('op', '×') || at('op', '÷')) {
-                    const { v: op, pos } = lexemes[i++]
-                    const r = arrangement()
-                    if (op === '÷' && r === 0) throw new CalcError('Math', pos)
-                    v = check(op === '×' ? v * r : v / r, pos)
+                let value = arrangement()
+                while (isAt('operator', '×') || isAt('operator', '÷')) {
+                    const { value: operator, position } = lexemes[i++]
+                    const right = arrangement()
+                    if (operator === '÷' && right === 0) throw new CalculatorError('Math', position)
+                    value = ensureValid(operator === '×' ? value * right : value / right, position)
                 }
-                return v
+                return value
             }
 
             function arrangement() {
-                let v = negative()
-                while (at('op') && cfg.binary[lexemes[i].v]) {
-                    const { v: op, pos } = lexemes[i++]
-                    v = check(cfg.binary[op](v, negative(), pos, ctx), pos)
+                let value = negation()
+                while (isAt('operator') && config.binaryOperators[lexemes[i].value]) {
+                    const { value: operator, position } = lexemes[i++]
+                    value = ensureValid(config.binaryOperators[operator](value, negation(), position, context), position)
                 }
-                return v
+                return value
             }
 
-            function negative() {
-                if (at('neg')) { i++; return -negative() }
-                return implied()
+            function negation() {
+                if (isAt('negative')) { i++; return -negation() }
+                return impliedProduct()
             }
 
-            const startsValue = () => at('num') || at('const') || at('var') || at('lparen') || at('func')
+            const startsAValue = () =>
+                isAt('number') || isAt('constant') || isAt('variable') || isAt('openBracket') || isAt('function')
 
-            function implied() {
-                let v = fraction()
-                while (startsValue()) {
-                    const pos = posHere()
-                    v = check(v * fraction(), pos)
+            function impliedProduct() {
+                let value = fraction()
+                while (startsAValue()) {
+                    const position = currentPosition()
+                    value = ensureValid(value * fraction(), position)
                 }
-                return v
+                return value
             }
 
             function fractionPart() {
-                if (at('neg')) { i++; return -powers() }
+                if (isAt('negative')) { i++; return -powers() }
                 return powers()
             }
 
             function fraction() {
-                const v = powers()
-                if (!at('frac')) return v
-                const pos = posHere()
+                const value = powers()
+                if (!isAt('fraction')) return value
+                const position = currentPosition()
                 i++
-                const b = fractionPart()
-                if (at('frac')) {   // mixed, a⌟b⌟c
-                    const pos2 = posHere()
+                const second = fractionPart()
+                if (isAt('fraction')) {   // mixed, a⌟b⌟c
+                    const denominatorPosition = currentPosition()
                     i++
-                    const c = fractionPart()
-                    if (c === 0) throw new CalcError('Math', pos2)
-                    return check(v < 0 ? v - b / c : v + b / c, pos2)
+                    const denominator = fractionPart()
+                    if (denominator === 0) throw new CalculatorError('Math', denominatorPosition)
+                    return ensureValid(value < 0 ? value - second / denominator : value + second / denominator, denominatorPosition)
                 }
-                if (b === 0) throw new CalcError('Math', pos)
-                return check(v / b, pos)
+                if (second === 0) throw new CalculatorError('Math', position)
+                return ensureValid(value / second, position)
             }
 
             function powers() {
-                let v = postfix(primary())
-                while (at('pow')) {
-                    const { v: op, pos } = lexemes[i++]
-                    const inner = expression()
+                let value = postfix(primary())
+                while (isAt('power')) {
+                    const { value: operator, position } = lexemes[i++]
+                    const inside = sum()
                     closeBracket()
-                    v = postfix(check(cfg.powers[op](v, inner, pos, ctx), pos))
+                    value = postfix(ensureValid(config.powers[operator](value, inside, position, context), position))
                 }
-                return v
+                return value
             }
 
-            function postfix(v) {
-                while (at('post')) {
-                    const { v: op, pos } = lexemes[i++]
-                    v = check(cfg.postfix[op](v, pos, ctx), pos)
+            function postfix(value) {
+                while (isAt('postfix')) {
+                    const { value: operator, position } = lexemes[i++]
+                    value = ensureValid(config.postfixOperators[operator](value, position, context), position)
                 }
-                return v
+                return value
             }
 
             // Closing brackets can be left off at the end
             function closeBracket() {
-                if (at('rparen')) i++
-                else if (i < lexemes.length) syntax()
+                if (isAt('closeBracket')) i++
+                else if (i < lexemes.length) throwSyntaxError()
             }
 
             function primary() {
-                if (i >= lexemes.length) syntax()
-                const l = lexemes[i]
-                if (l.type === 'num') {
+                if (i >= lexemes.length) throwSyntaxError()
+                const lexeme = lexemes[i]
+                if (lexeme.type === 'number') {
                     i++
-                    return cfg.afterNumber ? cfg.afterNumber(l.v, parser) : l.v
+                    return config.afterNumber ? config.afterNumber(lexeme.value, reader) : lexeme.value
                 }
-                if (l.type === 'const') {
+                if (lexeme.type === 'constant') {
                     i++
-                    return l.v === 'Ans' ? ctx.ans : cfg.constants[l.v](ctx)
+                    return lexeme.value === 'Ans' ? context.answer : config.constants[lexeme.value](context)
                 }
-                if (l.type === 'var') {
+                if (lexeme.type === 'variable') {
                     i++
-                    return ctx.vars[l.v] || 0
+                    return context.variables[lexeme.value] || 0
                 }
-                if (l.type === 'lparen') {
+                if (lexeme.type === 'openBracket') {
                     i++
-                    const v = expression()
+                    const value = sum()
                     closeBracket()
-                    return v
+                    return value
                 }
-                const fn = l.type === 'func' && cfg.functions[l.v]
-                if (fn) {
+                const mathsFunction = lexeme.type === 'function' && config.functions[lexeme.value]
+                if (mathsFunction) {
                     i++
-                    const args = [expression()]
-                    while (at('comma')) { i++; args.push(expression()) }
+                    const args = [sum()]
+                    while (isAt('comma')) { i++; args.push(sum()) }
                     closeBracket()
-                    if (args.length !== (fn.args || 1)) syntax(l.pos)
-                    return check(fn.run(args, l.pos, ctx), l.pos)
+                    if (args.length !== (mathsFunction.argumentCount || 1)) throwSyntaxError(lexeme.position)
+                    return ensureValid(mathsFunction.run(args, lexeme.position, context), lexeme.position)
                 }
-                return syntax(l.pos)
+                return throwSyntaxError(lexeme.position)
             }
 
             // What extensions get to read the expression with
-            const parser = {
-                at, syntax, expression, closeBracket,
+            const reader = {
+                isAt,
+                throwSyntaxError,
+                readSum: sum,
+                closeBracket,
                 take: () => lexemes[i++],
                 peek: (ahead = 0) => lexemes[i + ahead],
-                get done() { return i >= lexemes.length },
-                end: tokens.length,
+                get finished() { return i >= lexemes.length },
+                endPosition: tokens.length,
             }
 
-            if (lexemes.length === 0) syntax(0)
-            const whole = cfg.whole && cfg.whole(parser, ctx)
-            if (whole) return whole
+            if (lexemes.length === 0) throwSyntaxError(0)
+            const wholeResult = config.wholeExpression && config.wholeExpression(reader, context)
+            if (wholeResult) return wholeResult
 
-            const value = expression()
-            if (i < lexemes.length) syntax()
-            return { value: check(round(check(value, tokens.length)), tokens.length) }
+            const value = sum()
+            if (i < lexemes.length) throwSyntaxError()
+            return { value: ensureValid(roundToPrecision(ensureValid(value, tokens.length)), tokens.length) }
         }
     }
 
     /**
      * Builds a calculator from the basic parts plus an extension. An extension can add:
      * - tokens, keys, keyboard and variables
-     * - maths: binary (nPr), powers (^), postfix (x²), constants (π), functions (sin),
-     *   afterNumber(value, parser) and whole(parser, ctx) for things like Pol(
+     * - maths: binaryOperators (nPr), powers (^), postfixOperators (x²), constants (π),
+     *   functions (sin), afterNumber(value, reader), and wholeExpression(reader, context) for Pol(
      * - renderers for drawing tokens on screen
-     * - settings, readSettings(saved, settings) and env(settings)
-     * - commands, modes (with key() and menu()), views, startView() and indicators()
+     * - settings, readSettings(saved, settings) and environment(settings)
+     * - commands, modes (with handleKey() and menu()), views, viewForNewAnswer() and indicators()
      */
-    function build(ext = {}) {
-        const cfg = combine(ext)
+    function buildCalculator(extension = {}) {
+        const config = combineWithBasic(extension)
 
         const TOKENS = {}
-        cfg.tokens.forEach(([kind, ids, text]) => ids.forEach((id) => { TOKENS[id] = { id, kind, text: text || id } }))
-        const KEYMAP = cfg.keys
+        config.tokens.forEach(([kind, ids, text]) => ids.forEach((id) => { TOKENS[id] = { id, kind, text: text || id } }))
+        const KEY_ACTIONS = config.keys
         const kindOf = (id) => TOKENS[id].kind
-        const evaluate = makeEvaluator(cfg, kindOf)
+        const evaluate = makeEvaluator(config, kindOf)
 
         // STO and RECALL pick a variable by its key, without ALPHA
-        const VARIABLE_KEYS = {}
-        Object.entries(KEYMAP).forEach(([key, layers]) => {
-            const v = layers.alpha && layers.alpha.slice(4)
-            if (cfg.variables.includes(v)) VARIABLE_KEYS[key] = v
+        const VARIABLE_FOR_KEY = {}
+        Object.entries(KEY_ACTIONS).forEach(([key, layers]) => {
+            const variable = layers.alpha && layers.alpha.replace('type:', '')
+            if (config.variables.includes(variable)) VARIABLE_FOR_KEY[key] = variable
         })
 
         /** Turns a KeyboardEvent.key into the calculator keys to press, or null. */
-        function keyToKeys(key) {
-            if (/^[0-9]$/.test(key)) return [key]
-            return Object.prototype.hasOwnProperty.call(cfg.keyboard, key) ? cfg.keyboard[key] : null
+        function calculatorKeysFor(keyboardKey) {
+            if (/^[0-9]$/.test(keyboardKey)) return [keyboardKey]
+            return Object.prototype.hasOwnProperty.call(config.keyboard, keyboardKey) ? config.keyboard[keyboardKey] : null
         }
 
-        const defaultSettings = () => JSON.parse(JSON.stringify(cfg.settings))
-        const defaultVariables = () => Object.fromEntries(cfg.variables.map((v) => [v, 0]))
+        const defaultSettings = () => JSON.parse(JSON.stringify(config.settings))
+        const defaultVariables = () => Object.fromEntries(config.variables.map((name) => [name, 0]))
 
         /** Makes a calculator. Tests pass `random` to fix the random numbers. */
         function createCalculator(options = {}) {
             const random = options.random || Math.random
-            const s = {
+            const state = {
                 settings: defaultSettings(),
-                vars: defaultVariables(),
-                ans: 0,
-                history: [],            // { tokens, result }
+                variables: defaultVariables(),
+                answer: 0,
+                history: [],                // { tokens, result }
                 historyIndex: null,
-                power: true,
-                shift: false,
-                alpha: false,
-                mode: 'input',          // input | result | error | reset, plus extension modes
+                poweredOn: true,
+                shiftOn: false,
+                alphaOn: false,
+                mode: 'input',              // input | result | error | confirmReset, plus extension modes
                 returnMode: 'input',
                 tokens: [],
                 cursor: 0,
-                overwrite: false,
+                overwriteMode: false,
                 undoStack: [],
                 result: null,
-                view: 'auto',           // auto | dec | frac, plus extension views
-                mixedView: false,
-                resultTitle: null,      // shown instead of the expression, e.g. "Ans→A"
+                view: 'auto',               // auto | decimal | fraction, plus extension views
+                showMixed: false,
+                answerTitle: null,          // shown instead of the expression, e.g. "Ans→A"
                 error: null,
-                nextKey: null,          // { name, handle(key) }: the next key goes here, as after STO
+                nextKeyHandler: null,       // { name, handle(key) }: the next key goes here, as after STO
             }
 
             function clearInput() {
-                s.tokens = []
-                s.cursor = 0
-                s.mode = 'input'
-                s.result = null
-                s.resultTitle = null
-                s.error = null
-                s.nextKey = null
-                s.historyIndex = null
-                s.undoStack = []
+                state.tokens = []
+                state.cursor = 0
+                state.mode = 'input'
+                state.result = null
+                state.answerTitle = null
+                state.error = null
+                state.nextKeyHandler = null
+                state.historyIndex = null
+                state.undoStack = []
             }
 
             function showError(kind = 'Math') {
-                s.mode = 'error'
-                s.error = { kind, pos: s.tokens.length }
+                state.mode = 'error'
+                state.error = { kind, position: state.tokens.length }
             }
 
-            function saveUndo() {
-                s.undoStack.push({ tokens: s.tokens.slice(), cursor: s.cursor })
-                if (s.undoStack.length > UNDO_SIZE) s.undoStack.shift()
+            function saveUndoStep() {
+                state.undoStack.push({ tokens: state.tokens.slice(), cursor: state.cursor })
+                if (state.undoStack.length > UNDO_STEPS) state.undoStack.shift()
             }
 
-            function env() {
-                const extra = cfg.env ? cfg.env(s.settings) : {}
-                return { vars: s.vars, ans: s.ans, random, format: s.settings.format, ...extra }
+            function environment() {
+                const extra = config.environment ? config.environment(state.settings) : {}
+                return {
+                    variables: state.variables,
+                    answer: state.answer,
+                    random,
+                    numberFormat: state.settings.numberFormat,
+                    ...extra,
+                }
             }
 
-            function newResult(result, view) {
-                s.result = result
-                s.mode = 'result'
-                s.view = view
-                s.mixedView = s.settings.mixed
-                s.resultTitle = null
+            function showNewResult(result, view) {
+                state.result = result
+                state.mode = 'result'
+                state.view = view
+                state.showMixed = state.settings.mixedFractions
+                state.answerTitle = null
             }
 
             // Returns false if it ended in an error
-            function calculate(startView = 'auto') {
-                if (s.tokens.length === 0) return false
+            function calculate(startingView = 'auto') {
+                if (state.tokens.length === 0) return false
                 let result
                 try {
-                    result = evaluate(s.tokens, env())
-                } catch (e) {
-                    if (!(e instanceof CalcError)) throw e
-                    s.mode = 'error'
-                    s.error = { kind: e.kind, pos: Math.min(e.pos, s.tokens.length) }
+                    result = evaluate(state.tokens, environment())
+                } catch (error) {
+                    if (!(error instanceof CalculatorError)) throw error
+                    state.mode = 'error'
+                    state.error = { kind: error.kind, position: Math.min(error.position, state.tokens.length) }
                     return false
                 }
-                s.ans = result.pair ? result.pair[0] : result.value
-                if (result.store) Object.assign(s.vars, result.store)
-                s.history.push({ tokens: s.tokens.slice(), result })
-                if (s.history.length > HISTORY_SIZE) s.history.shift()
-                s.historyIndex = s.history.length - 1     // so ▲ starts at the one before
-                const view = startView === 'auto' && cfg.startView ? cfg.startView(s.tokens, result) : null
-                newResult(result, view || startView)
+                state.answer = result.pair ? result.pair[0] : result.value
+                if (result.saveTo) Object.assign(state.variables, result.saveTo)
+                state.history.push({ tokens: state.tokens.slice(), result })
+                if (state.history.length > HISTORY_LENGTH) state.history.shift()
+                state.historyIndex = state.history.length - 1     // so ▲ starts at the one before
+                const preferredView = startingView === 'auto' && config.viewForNewAnswer
+                    ? config.viewForNewAnswer(state.tokens, result)
+                    : null
+                showNewResult(result, preferredView || startingView)
                 return true
             }
 
-            const resultValue = () => (s.result.pair ? s.result.pair[0] : s.result.value)
-            const canBeFraction = () => !s.result.pair && toFraction(s.result.value) !== null
+            const resultValue = () => (state.result.pair ? state.result.pair[0] : state.result.value)
+            const canShowAsFraction = () => !state.result.pair && toFraction(state.result.value) !== null
 
-            function effectiveView() {
-                if (s.view !== 'auto') return s.view
-                return s.settings.output === 'fraction' && canBeFraction() ? 'frac' : 'dec'
+            function currentView() {
+                if (state.view !== 'auto') return state.view
+                return state.settings.resultFormat === 'fraction' && canShowAsFraction() ? 'fraction' : 'decimal'
             }
 
-            function insert(id) {
-                if (s.mode === 'result') {
+            function insertToken(id) {
+                if (state.mode === 'result') {
                     // Operators carry on from the answer, anything else starts afresh
-                    const carryOn = CONTINUES.includes(kindOf(id))
+                    const carriesOn = KINDS_THAT_CONTINUE.includes(kindOf(id))
                     clearInput()
-                    if (carryOn) { s.tokens = ['Ans']; s.cursor = 1 }
+                    if (carriesOn) { state.tokens = ['Ans']; state.cursor = 1 }
                 }
-                if (s.mode !== 'input') return
+                if (state.mode !== 'input') return
 
                 // − where a number is expected is a negative sign, as in 5×−3
                 if (id === '−') {
-                    const before = s.tokens[s.cursor - 1]
-                    if (before === undefined || EXPECTS_VALUE.includes(kindOf(before))) id = 'neg'
+                    const tokenBefore = state.tokens[state.cursor - 1]
+                    if (tokenBefore === undefined || KINDS_BEFORE_A_NUMBER.includes(kindOf(tokenBefore))) id = 'negative'
                 }
-                if (s.tokens.length === 0 && CONTINUES.includes(kindOf(id))) {
-                    s.tokens = ['Ans']
-                    s.cursor = 1
+                if (state.tokens.length === 0 && KINDS_THAT_CONTINUE.includes(kindOf(id))) {
+                    state.tokens = ['Ans']
+                    state.cursor = 1
                 }
-                const replacing = s.overwrite && s.cursor < s.tokens.length
-                if (s.tokens.length >= MAX_TOKENS && !replacing) return
+                const replacing = state.overwriteMode && state.cursor < state.tokens.length
+                if (state.tokens.length >= LONGEST_EXPRESSION && !replacing) return
 
-                saveUndo()
-                if (replacing) s.tokens[s.cursor] = id
-                else s.tokens.splice(s.cursor, 0, id)
-                s.cursor++
+                saveUndoStep()
+                if (replacing) state.tokens[state.cursor] = id
+                else state.tokens.splice(state.cursor, 0, id)
+                state.cursor++
             }
 
             function deleteToken() {
-                if (s.overwrite && s.cursor < s.tokens.length) {
-                    saveUndo()
-                    s.tokens.splice(s.cursor, 1)
-                } else if (s.cursor > 0) {
-                    saveUndo()
-                    s.tokens.splice(s.cursor - 1, 1)
-                    s.cursor--
+                if (state.overwriteMode && state.cursor < state.tokens.length) {
+                    saveUndoStep()
+                    state.tokens.splice(state.cursor, 1)
+                } else if (state.cursor > 0) {
+                    saveUndoStep()
+                    state.tokens.splice(state.cursor - 1, 1)
+                    state.cursor--
                 }
             }
 
-            function edit(at) {
-                s.mode = 'input'
-                s.result = null
-                s.resultTitle = null
-                s.error = null
-                s.historyIndex = null
-                s.cursor = Math.max(0, Math.min(at, s.tokens.length))
+            function editAt(position) {
+                state.mode = 'input'
+                state.result = null
+                state.answerTitle = null
+                state.error = null
+                state.historyIndex = null
+                state.cursor = Math.max(0, Math.min(position, state.tokens.length))
             }
 
-            function showHistory(index) {
-                const entry = s.history[index]
-                s.historyIndex = index
-                s.tokens = entry.tokens.slice()
-                newResult(entry.result, 'auto')
+            function showHistoryEntry(index) {
+                const entry = state.history[index]
+                state.historyIndex = index
+                state.tokens = entry.tokens.slice()
+                showNewResult(entry.result, 'auto')
             }
 
             function browseHistory(step) {
-                if (!s.history.length) return
-                if (s.historyIndex === null) {
-                    if (step < 0) showHistory(s.history.length - 1)
+                if (!state.history.length) return
+                if (state.historyIndex === null) {
+                    if (step < 0) showHistoryEntry(state.history.length - 1)
                     return
                 }
-                const next = s.historyIndex + step
-                if (next >= 0 && next < s.history.length) showHistory(next)
+                const nextIndex = state.historyIndex + step
+                if (nextIndex >= 0 && nextIndex < state.history.length) showHistoryEntry(nextIndex)
             }
 
             // STO, M+ and M− work out what's typed first
             function valueForMemory() {
-                if (s.mode === 'result') return { ok: true, value: resultValue(), title: 'Ans' }
-                if (s.mode !== 'input') return { ok: false }
-                if (!s.tokens.length) return { ok: true, value: s.ans, title: 'Ans' }
-                const expr = expressionText(s.tokens)
-                return calculate() ? { ok: true, value: resultValue(), title: expr } : { ok: false }
+                if (state.mode === 'result') return { ok: true, value: resultValue(), title: 'Ans' }
+                if (state.mode !== 'input') return { ok: false }
+                if (!state.tokens.length) return { ok: true, value: state.answer, title: 'Ans' }
+                const typed = expressionText(state.tokens)
+                return calculate() ? { ok: true, value: resultValue(), title: typed } : { ok: false }
             }
 
-            function showSingle(value, title) {
-                if (s.mode !== 'result') s.tokens = []
-                newResult({ value }, 'auto')
-                s.resultTitle = title
-                s.historyIndex = null
+            function showSingleValue(value, title) {
+                if (state.mode !== 'result') state.tokens = []
+                showNewResult({ value }, 'auto')
+                state.answerTitle = title
+                state.historyIndex = null
             }
 
             function addToMemory(sign) {
                 const target = valueForMemory()
                 if (!target.ok) return
-                const total = round(s.vars.M + sign * target.value)
-                if (!Number.isFinite(total) || Math.abs(total) >= H.MAX_ABS) return showError()
-                s.vars.M = total
-                s.ans = target.value
-                showSingle(target.value, `${target.title}${sign > 0 ? 'M+' : 'M−'}`)
+                const total = roundToPrecision(state.variables.M + sign * target.value)
+                if (!Number.isFinite(total) || Math.abs(total) >= Helpers.LARGEST_NUMBER) return showError()
+                state.variables.M = total
+                state.answer = target.value
+                showSingleValue(target.value, `${target.title}${sign > 0 ? 'M+' : 'M−'}`)
             }
 
-            function resetAll() {
-                s.settings = defaultSettings()
-                s.vars = defaultVariables()
-                s.ans = 0
-                s.history = []
+            function resetEverything() {
+                state.settings = defaultSettings()
+                state.variables = defaultVariables()
+                state.answer = 0
+                state.history = []
                 clearInput()
             }
 
             // What extension commands, modes and views get to work with
-            const core = {
-                s, insert, calculate, clearInput, edit, showSingle, showError, valueForMemory,
-                variableFor: (key) => VARIABLE_KEYS[key],
-                numberParts: (v, settings = s.settings) => numberParts(v, settings),
+            const calculator = {
+                state,
+                insertToken,
+                calculate,
+                clearInput,
+                editAt,
+                showSingleValue,
+                showError,
+                valueForMemory,
+                variableForKey: (key) => VARIABLE_FOR_KEY[key],
+                numberToParts: (value, settings = state.settings) => numberToParts(value, settings),
             }
 
-            function run(action, key) {
-                if (s.nextKey) {
-                    const { handle } = s.nextKey
-                    s.nextKey = null
+            function runAction(action, key) {
+                if (state.nextKeyHandler) {
+                    const { handle } = state.nextKeyHandler
+                    state.nextKeyHandler = null
                     handle(key)
                     return
                 }
 
-                if (action === 'on') return clearInput()
-                if (action === 'off') { clearInput(); s.power = false; return }
+                if (action === 'powerOn') return clearInput()
+                if (action === 'powerOff') { clearInput(); state.poweredOn = false; return }
 
-                if (s.mode === 'reset') {
-                    if (action === 'equals') resetAll()
-                    else if (action === 'ac') clearInput()
+                if (state.mode === 'confirmReset') {
+                    if (action === 'equals') resetEverything()
+                    else if (action === 'allClear') clearInput()
                     return
                 }
-                if (s.mode === 'error') {
-                    if (action === 'ac') clearInput()
-                    else if (action === 'left' || action === 'right' || action === 'del') edit(s.error.pos)
+                if (state.mode === 'error') {
+                    if (action === 'allClear') clearInput()
+                    else if (['cursorLeft', 'cursorRight', 'delete'].includes(action)) editAt(state.error.position)
                     return
                 }
-                const mode = cfg.modes[s.mode]
-                if (mode) return mode.key(action, key, core)
+                const extensionMode = config.modes[state.mode]
+                if (extensionMode) return extensionMode.handleKey(action, key, calculator)
 
-                if (action.startsWith('ins:')) return insert(action.slice(4))
-                if (cfg.commands[action]) return cfg.commands[action](core, action)
+                if (action.startsWith('type:')) return insertToken(action.replace('type:', ''))
+                if (config.commands[action]) return config.commands[action](calculator, action)
 
-                const { mode: m } = s
+                const typing = state.mode === 'input'
                 switch (action) {
-                    case 'ac': clearInput(); break
-                    case 'equals': if (m === 'input') calculate(); break
-                    case 'approx':
-                        if (m === 'input') calculate('dec')
-                        else s.view = 'dec'
+                    case 'allClear': clearInput(); break
+                    case 'equals': if (typing) calculate(); break
+                    case 'approximate':
+                        if (typing) calculate('decimal')
+                        else state.view = 'decimal'
                         break
-                    case 'del': if (m === 'input') deleteToken(); break
-                    case 'ins-mode': s.overwrite = !s.overwrite; break
+                    case 'delete': if (typing) deleteToken(); break
+                    case 'toggleOverwrite': state.overwriteMode = !state.overwriteMode; break
                     case 'undo':
-                        if (m === 'input' && s.undoStack.length) ({ tokens: s.tokens, cursor: s.cursor } = s.undoStack.pop())
+                        if (typing && state.undoStack.length) ({ tokens: state.tokens, cursor: state.cursor } = state.undoStack.pop())
                         break
-                    case 'left':
-                        if (m === 'result') edit(s.tokens.length)
-                        else if (s.tokens.length) s.cursor = s.cursor === 0 ? s.tokens.length : s.cursor - 1
+                    case 'cursorLeft':
+                        if (!typing) editAt(state.tokens.length)
+                        else if (state.tokens.length) state.cursor = state.cursor === 0 ? state.tokens.length : state.cursor - 1
                         break
-                    case 'right':
-                        if (m === 'result') edit(0)
-                        else if (s.tokens.length) s.cursor = s.cursor === s.tokens.length ? 0 : s.cursor + 1
+                    case 'cursorRight':
+                        if (!typing) editAt(0)
+                        else if (state.tokens.length) state.cursor = state.cursor === state.tokens.length ? 0 : state.cursor + 1
                         break
-                    case 'up': browseHistory(-1); break
-                    case 'down': browseHistory(1); break
-                    case 'reset': s.mode = 'reset'; break
-                    case 'mplus': addToMemory(1); break
-                    case 'mminus': addToMemory(-1); break
-                    case 'sd':
-                        if (m === 'input') calculate('dec')
-                        else if (!s.result.pair) s.view = effectiveView() === 'dec' && canBeFraction() ? 'frac' : 'dec'
+                    case 'historyBack': browseHistory(-1); break
+                    case 'historyForward': browseHistory(1); break
+                    case 'confirmReset': state.mode = 'confirmReset'; break
+                    case 'memoryPlus': addToMemory(1); break
+                    case 'memoryMinus': addToMemory(-1); break
+                    case 'fractionDecimal':
+                        if (typing) calculate('decimal')
+                        else if (!state.result.pair) state.view = currentView() === 'decimal' && canShowAsFraction() ? 'fraction' : 'decimal'
                         break
-                    case 'mixed':
-                        if (m === 'result' && effectiveView() === 'frac') s.mixedView = !s.mixedView
+                    case 'mixedFraction':
+                        if (!typing && currentView() === 'fraction') state.showMixed = !state.showMixed
                         break
                 }
             }
 
-            function expressionText(list) {
-                return list.map((id) => TOKENS[id].text).join('')
+            function expressionText(tokens) {
+                return tokens.map((id) => TOKENS[id].text).join('')
             }
 
             // Draws the expression as it would look on paper. cursorAt is -1 for no cursor.
-            function tokenHtml(list, cursorAt) {
-                const cursorHtml = `<span class="cursor${s.overwrite ? ' overwrite' : ''}"></span>`
-                let cursorShown = false
-                const cur = (k) => {
-                    if (k !== cursorAt || cursorShown) return ''
-                    cursorShown = true
+            function expressionHtml(tokens, cursorAt) {
+                const cursorHtml = `<span class="cursor${state.overwriteMode ? ' overwrite' : ''}"></span>`
+                let cursorDrawn = false
+                const cursorIfAt = (index) => {
+                    if (index !== cursorAt || cursorDrawn) return ''
+                    cursorDrawn = true
                     return cursorHtml
                 }
 
-                const closes = {}
-                const open = []
-                list.forEach((id, k) => {
+                const closingBracketOf = {}
+                const openBrackets = []
+                tokens.forEach((id, index) => {
                     const kind = kindOf(id)
-                    if (kind === 'func' || kind === 'pow' || kind === 'lparen') open.push(k)
-                    else if (kind === 'rparen' && open.length) closes[open.pop()] = k
+                    if (kind === 'function' || kind === 'power' || kind === 'openBracket') openBrackets.push(index)
+                    else if (kind === 'closeBracket' && openBrackets.length) closingBracketOf[openBrackets.pop()] = index
                 })
-                const closeOf = (k) => (closes[k] !== undefined ? closes[k] : list.length)
+                const closeOf = (index) => (closingBracketOf[index] !== undefined ? closingBracketOf[index] : tokens.length)
 
-                const isNumber = (id) => id !== undefined && (kindOf(id) === 'digit' || kindOf(id) === 'dot')
-                const runEnd = (k) => { while (isNumber(list[k])) k++; return k }
-                const token = (id) => {
-                    const text = id === 'neg' ? '−' : id === '⌟' ? '⁄' : escapeHtml(TOKENS[id].text)
-                    return `<span class="t${id === 'neg' ? ' neg' : ''}">${text}</span>`
+                const isNumberToken = (id) => id !== undefined && (kindOf(id) === 'digit' || kindOf(id) === 'decimalPoint')
+                const endOfNumber = (index) => { while (isNumberToken(tokens[index])) index++; return index }
+                const tokenHtml = (id) => {
+                    const text = id === 'negative' ? '−' : id === '⌟' ? '⁄' : escapeHtml(TOKENS[id].text)
+                    return `<span class="token${id === 'negative' ? ' negative-sign' : ''}">${text}</span>`
                 }
-                const box = (from, to) => seg(from, to) + cur(to) || '<span class="ph"></span>'
-                const r = { list, kindOf, cur, box, closeOf, seg: (from, to) => seg(from, to) }
+                const box = (from, to) => drawRange(from, to) + cursorIfAt(to) || '<span class="placeholder"></span>'
+                const drawing = { tokens, kindOf, cursorIfAt, box, closeOf, drawRange: (from, to) => drawRange(from, to) }
 
-                function seg(from, to) {
+                function drawRange(from, to) {
                     let html = ''
-                    let k = from
-                    while (k < to) {
-                        const id = list[k]
+                    let index = from
+                    while (index < to) {
+                        const id = tokens[index]
 
                         // 3⌟4, or mixed 1⌟3⌟4
-                        const numEnd = isNumber(id) ? runEnd(k) : k
-                        if (numEnd > k && numEnd < to && list[numEnd] === '⌟') {
-                            const b = numEnd + 1
-                            const bEnd = Math.min(runEnd(b), to)
-                            if (list[bEnd] === '⌟' && bEnd < to) {
-                                const c = bEnd + 1
-                                const cEnd = Math.min(runEnd(c), to)
-                                html += `<span class="frac-whole">${seg(k, numEnd)}${cur(numEnd)}</span>` +
-                                    `<span class="frac"><span class="frac-n">${box(b, bEnd)}</span><span class="frac-d">${box(c, cEnd)}</span></span>`
-                                k = cEnd
+                        const numberEnd = isNumberToken(id) ? endOfNumber(index) : index
+                        if (numberEnd > index && numberEnd < to && tokens[numberEnd] === '⌟') {
+                            const secondStart = numberEnd + 1
+                            const secondEnd = Math.min(endOfNumber(secondStart), to)
+                            if (tokens[secondEnd] === '⌟' && secondEnd < to) {
+                                const thirdStart = secondEnd + 1
+                                const thirdEnd = Math.min(endOfNumber(thirdStart), to)
+                                html += `<span class="fraction-whole">${drawRange(index, numberEnd)}${cursorIfAt(numberEnd)}</span>` +
+                                    `<span class="fraction"><span class="fraction-numerator">${box(secondStart, secondEnd)}</span>` +
+                                    `<span class="fraction-denominator">${box(thirdStart, thirdEnd)}</span></span>`
+                                index = thirdEnd
                             } else {
-                                html += `<span class="frac"><span class="frac-n">${box(k, numEnd)}</span><span class="frac-d">${box(b, bEnd)}</span></span>`
-                                k = bEnd
+                                html += `<span class="fraction"><span class="fraction-numerator">${box(index, numberEnd)}</span>` +
+                                    `<span class="fraction-denominator">${box(secondStart, secondEnd)}</span></span>`
+                                index = secondEnd
                             }
                             continue
                         }
 
-                        const render = cfg.renderers[id]
-                        if (render) {
-                            const out = render(r, k, to)
-                            html += out.html
-                            k = out.next
+                        const renderer = config.renderers[id]
+                        if (renderer) {
+                            const drawn = renderer(drawing, index, to)
+                            html += drawn.html
+                            index = drawn.next
                             continue
                         }
 
-                        html += cur(k) + token(id)
-                        k++
+                        html += cursorIfAt(index) + tokenHtml(id)
+                        index++
                     }
                     return html
                 }
 
-                return seg(0, list.length) + cur(list.length)
+                return drawRange(0, tokens.length) + cursorIfAt(tokens.length)
             }
 
-            function resultParts() {
-                const { result } = s
+            function answerParts() {
+                const { result } = state
                 if (result.pair) {
                     return [
-                        H.txt(result.labels[0] + '='), ...numberParts(result.pair[0], s.settings), { t: 'br' },
-                        H.txt(result.labels[1] + '='), ...numberParts(result.pair[1], s.settings),
+                        textPart(result.labels[0] + '='), ...numberToParts(result.pair[0], state.settings), lineBreakPart(),
+                        textPart(result.labels[1] + '='), ...numberToParts(result.pair[1], state.settings),
                     ]
                 }
-                const view = effectiveView()
-                if (view === 'frac') return fractionParts(result.value, s.mixedView)
-                if (cfg.views[view]) return cfg.views[view](result.value, core)
-                return numberParts(result.value, s.settings)
+                const view = currentView()
+                if (view === 'fraction') return fractionToParts(result.value, state.showMixed)
+                if (config.views[view]) return config.views[view](result.value, calculator)
+                return numberToParts(result.value, state.settings)
             }
 
-            function menu() {
-                if (s.mode === 'reset') {
+            function currentMenu() {
+                if (state.mode === 'confirmReset') {
                     return { title: 'Reset All?', lines: ['Settings, memory', 'and history', '[=] : Yes', '[AC] : Cancel'] }
                 }
-                if (s.mode === 'error') {
-                    return { title: `${s.error.kind} ERROR`, lines: ['[AC] :Cancel', '[◀][▶]:Goto'] }
+                if (state.mode === 'error') {
+                    return { title: `${state.error.kind} ERROR`, lines: ['[AC] :Cancel', '[◀][▶]:Goto'] }
                 }
-                const mode = cfg.modes[s.mode]
-                return mode ? mode.menu(core) : null
+                const extensionMode = config.modes[state.mode]
+                return extensionMode ? extensionMode.menu(calculator) : null
             }
 
             function getDisplay() {
-                const browsing = s.mode === 'input' || s.mode === 'result'
+                const canBrowse = state.mode === 'input' || state.mode === 'result'
                 const indicators = {
-                    shift: s.shift,
-                    alpha: s.alpha,
-                    memory: s.vars.M !== 0,
-                    fix: s.settings.format.type === 'fix',
-                    sci: s.settings.format.type === 'sci',
-                    up: browsing && s.history.length > 0 && (s.historyIndex === null || s.historyIndex > 0),
-                    down: s.historyIndex !== null && s.historyIndex < s.history.length - 1,
-                    ...(cfg.indicators ? cfg.indicators(core) : {}),
+                    shift: state.shiftOn,
+                    alpha: state.alphaOn,
+                    memory: state.variables.M !== 0,
+                    fixed: state.settings.numberFormat.style === 'fixed',
+                    scientific: state.settings.numberFormat.style === 'scientific',
+                    olderHistory: canBrowse && state.history.length > 0 && (state.historyIndex === null || state.historyIndex > 0),
+                    newerHistory: state.historyIndex !== null && state.historyIndex < state.history.length - 1,
+                    ...(config.indicators ? config.indicators(calculator) : {}),
                 }
-                const blank = { inputText: '', inputHtml: '', outputText: '', outputHtml: '', menu: null }
-                if (!s.power) return { power: false, screen: 'off', indicators, ...blank }
+                const blank = { expressionText: '', expressionHtml: '', answerText: '', answerHtml: '', menu: null }
+                if (!state.poweredOn) return { poweredOn: false, screen: 'off', indicators, ...blank }
 
-                const lines = menu()
-                if (lines) return { power: true, screen: 'menu', indicators, ...blank, menu: lines }
+                const menu = currentMenu()
+                if (menu) return { poweredOn: true, screen: 'menu', indicators, ...blank, menu }
 
-                if (s.mode === 'result') {
-                    const parts = resultParts()
-                    const titled = s.resultTitle !== null
+                if (state.mode === 'result') {
+                    const parts = answerParts()
+                    const titled = state.answerTitle !== null
                     return {
-                        power: true, screen: 'calc', indicators,
-                        inputText: titled ? s.resultTitle : expressionText(s.tokens),
-                        inputHtml: titled ? escapeHtml(s.resultTitle) : tokenHtml(s.tokens, -1),
-                        outputText: partsToText(parts),
-                        outputHtml: partsToHtml(parts),
+                        poweredOn: true,
+                        screen: 'calculation',
+                        indicators,
+                        expressionText: titled ? state.answerTitle : expressionText(state.tokens),
+                        expressionHtml: titled ? escapeHtml(state.answerTitle) : expressionHtml(state.tokens, -1),
+                        answerText: partsToText(parts),
+                        answerHtml: partsToHtml(parts),
                         menu: null,
                     }
                 }
 
                 return {
-                    power: true, screen: 'calc', indicators,
-                    inputText: expressionText(s.tokens),
-                    inputHtml: tokenHtml(s.tokens, s.cursor),
-                    outputText: '', outputHtml: '', menu: null,
+                    poweredOn: true,
+                    screen: 'calculation',
+                    indicators,
+                    expressionText: expressionText(state.tokens),
+                    expressionHtml: expressionHtml(state.tokens, state.cursor),
+                    answerText: '',
+                    answerHtml: '',
+                    menu: null,
                 }
             }
 
-            function importState(state) {
-                if (!state || typeof state !== 'object') return
-                const saved = state.settings || {}
-                const f = saved.format
-                const validFormat = f && Number.isInteger(f.n) && (
-                    (f.type === 'norm' && (f.n === 1 || f.n === 2)) ||
-                    ((f.type === 'fix' || f.type === 'sci') && f.n >= 0 && f.n <= 9))
-                if (validFormat) s.settings.format = { type: f.type, n: f.n }
-                if (['fraction', 'decimal'].includes(saved.output)) s.settings.output = saved.output
-                if (typeof saved.mixed === 'boolean') s.settings.mixed = saved.mixed
-                if (typeof saved.separator === 'boolean') s.settings.separator = saved.separator
-                if (cfg.readSettings) cfg.readSettings(saved, s.settings)
+            function importState(saved) {
+                if (!saved || typeof saved !== 'object') return
+                const savedSettings = saved.settings || {}
+                const format = savedSettings.numberFormat
+                const validFormat = format && Number.isInteger(format.digits) && format.digits >= 0 && format.digits <= 9 &&
+                    ['normal1', 'normal2', 'fixed', 'scientific'].includes(format.style)
+                if (validFormat) state.settings.numberFormat = { style: format.style, digits: format.digits }
+                if (['fraction', 'decimal'].includes(savedSettings.resultFormat)) state.settings.resultFormat = savedSettings.resultFormat
+                if (typeof savedSettings.mixedFractions === 'boolean') state.settings.mixedFractions = savedSettings.mixedFractions
+                if (typeof savedSettings.digitSeparator === 'boolean') state.settings.digitSeparator = savedSettings.digitSeparator
+                if (config.readSettings) config.readSettings(savedSettings, state.settings)
 
-                cfg.variables.forEach((v) => {
-                    const n = state.vars && state.vars[v]
-                    if (typeof n === 'number' && Number.isFinite(n)) s.vars[v] = n
+                config.variables.forEach((name) => {
+                    const value = saved.variables && saved.variables[name]
+                    if (typeof value === 'number' && Number.isFinite(value)) state.variables[name] = value
                 })
-                if (typeof state.ans === 'number' && Number.isFinite(state.ans)) s.ans = state.ans
+                if (typeof saved.answer === 'number' && Number.isFinite(saved.answer)) state.answer = saved.answer
             }
 
             return {
-                /** Presses a key by its KEYMAP name, e.g. press('sin'). */
+                /** Presses a key by its KEY_ACTIONS name, e.g. press('sine'). */
                 press(key) {
-                    if (!Object.prototype.hasOwnProperty.call(KEYMAP, key)) return
-                    if (!s.power) {
-                        if (key === 'on') { s.power = true; clearInput() }
+                    if (!Object.prototype.hasOwnProperty.call(KEY_ACTIONS, key)) return
+                    if (!state.poweredOn) {
+                        if (key === 'on') { state.poweredOn = true; clearInput() }
                         return
                     }
-                    if (key === 'shift') { s.shift = !s.shift; s.alpha = false; return }
-                    if (key === 'alpha') { s.alpha = !s.alpha; s.shift = false; return }
-                    const layers = KEYMAP[key]
-                    const action = (s.shift ? layers.shift : s.alpha ? layers.alpha : layers.normal) || null
-                    s.shift = s.alpha = false
-                    if (action) run(action, key)
-                    else s.nextKey = null
+                    if (key === 'shift') { state.shiftOn = !state.shiftOn; state.alphaOn = false; return }
+                    if (key === 'alpha') { state.alphaOn = !state.alphaOn; state.shiftOn = false; return }
+                    const layers = KEY_ACTIONS[key]
+                    const action = (state.shiftOn ? layers.shift : state.alphaOn ? layers.alpha : layers.normal) || null
+                    state.shiftOn = false
+                    state.alphaOn = false
+                    if (action) runAction(action, key)
+                    else state.nextKeyHandler = null
                 },
                 /** Presses keys from the keyboard, ignoring a SHIFT or ALPHA left on by the mouse. */
                 pressKeys(keys) {
-                    if (keys.length > 1) { s.shift = false; s.alpha = false }
-                    keys.forEach((k) => this.press(k))
+                    if (keys.length > 1) { state.shiftOn = false; state.alphaOn = false }
+                    keys.forEach((key) => this.press(key))
                 },
                 getDisplay,
-                exportState: () => JSON.parse(JSON.stringify({ settings: s.settings, vars: s.vars, ans: s.ans })),
+                exportState: () => JSON.parse(JSON.stringify({
+                    settings: state.settings,
+                    variables: state.variables,
+                    answer: state.answer,
+                })),
                 importState,
             }
         }
 
-        return { createCalculator, evaluate, keyToKeys, KEYMAP, TOKENS, VARIABLE_KEYS, extend: build }
+        return { createCalculator, evaluate, calculatorKeysFor, KEY_ACTIONS, TOKENS, VARIABLE_FOR_KEY, extend: buildCalculator }
     }
 
-    const api = build()
+    const api = buildCalculator()
     if (typeof module !== 'undefined' && module.exports) module.exports = api
     else root.BasicCalculator = api
 })(globalThis)
