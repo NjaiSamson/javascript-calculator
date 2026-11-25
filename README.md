@@ -1,0 +1,159 @@
+# Javascript Calculator
+
+A scientific calculator for the browser, built to look and work like a real handheld one. It has a natural display: you type a whole expression, and fractions, powers and roots are drawn the way they look on paper.
+
+It's written in plain HTML, CSS and JavaScript, with no libraries, images, web fonts or build step. The whole look, from the case and the screen to the keys, is made with CSS.
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="The calculator showing 98×65 = 6,370" width="380">
+</p>
+
+## Getting started
+
+Open [pages/index.html](pages/index.html) in a browser. That's it: it works offline, straight from the file.
+
+## Features
+
+- **Natural display:** fractions are stacked, powers are raised and square roots have a bar, both while you type and in the answer.
+- **Exact answers:** where an answer is an exact fraction, it shows as one (`1 ÷ 3` → ⅓, `sin 30` → ½). **S⇔D** switches between fraction and decimal.
+- **Order of operations,** as on a scientific calculator (highest priority first):
+  1. Brackets and functions
+  2. x², x³, x⁻¹, x!, %
+  3. Powers and roots
+  4. Fractions
+  5. Implied multiplication, like `2π`
+  6. Negative sign (−), so (−)2² = −4
+  7. nPr, nCr
+  8. × and ÷
+  9. \+ and −
+- **Accuracy:** answers keep 12 significant digits, so `0.1 + 0.2` gives `3⁄10`, or `0.3` as a decimal. Very large and very small numbers use powers of ten, like `1×10²⁵`.
+- **Editing:** move the cursor with the arrow pad to change any part of an expression. **INS** switches to typing over, and **UNDO** takes back the last edit.
+- **History:** ▲ and ▼ step through earlier calculations. After an answer, press ◀ or ▶ to edit the expression that gave it.
+- **Memory:** variables A–F, x, y and M, plus M+, M− and Ans. Settings, variables and Ans are saved in the browser, so they survive a reload.
+- **Errors:** Math ERROR and Syntax ERROR, as on a real calculator. Press ◀ or ▶ to jump to the problem, or AC to cancel.
+- **Any screen size:** it fits phones (upright or sideways), tablets and desktops without scrolling. Every key is at least 24×24 px, and number keys at least 32 px.
+
+## Keys
+
+Each key has up to three functions. Press **SHIFT** (gold labels) or **ALPHA** (pink labels) first to use the second or third. When SHIFT or ALPHA is on, its labels light up, and **S** or **A** shows on the screen.
+
+| Key | Normal | SHIFT | ALPHA |
+|---|---|---|---|
+| MENU | SETUP | SETUP | |
+| ON | Clear and turn on | | |
+| OPTN | Hyperbolic functions | | |
+| x³ | Cube | | |
+| Abs | Absolute value | | |
+| log□□ | Log to any base: `log(base, x)` | | |
+| ⊟ | Fraction | Mixed fraction | |
+| √■ | Square root | Cube root ∛ | |
+| x² | Square | | |
+| x^■ | Power | nth root ⁿ√ | |
+| log | Log base 10 | 10ˣ | |
+| ln | Natural log | eˣ | |
+| (−) | Negative sign | | A |
+| ° ′ ″ | Degrees, minutes, seconds | FACT (prime factors) | B |
+| x⁻¹ | Reciprocal | x! | C |
+| sin | sin | sin⁻¹ | D |
+| cos | cos | cos⁻¹ | E |
+| tan | tan | tan⁻¹ | F |
+| STO | Store in a variable | RECALL | |
+| ENG | Engineering notation | ENG ← | |
+| ( | Open bracket | | |
+| ) | Close bracket | , (comma) | x |
+| S⇔D | Fraction ⇔ decimal | Mixed ⇔ improper fraction | y |
+| M+ | Add to memory | M− | M |
+| 9 | 9 | RESET | |
+| DEL | Delete | INS (type over) | UNDO |
+| AC | All clear | OFF | |
+| × | Multiply | nPr | |
+| ÷ | Divide | nCr | |
+| + | Add | Pol (rectangular → polar) | |
+| − | Subtract | Rec (polar → rectangular) | |
+| 0 | 0 | Rnd (round to display) | |
+| • | Decimal point | Ran# | RanInt# |
+| ×10ˣ | Scientific number | π | e |
+| Ans | Last answer | % | |
+| = | Calculate | ≈ (decimal answer) | |
+
+### How some keys work
+
+- **Starting with an operator** uses the last answer: pressing `+ 5` gives `Ans+5`. A digit or function starts a new calculation.
+- **STO:** after an answer (or with an expression typed), press **STO** then a variable's key. You don't need ALPHA. For example, **STO** **(−)** stores the value in A.
+- **M+ / M−:** add the current answer, or the typed expression, to M. The **M** indicator shows while M isn't zero.
+- **Degrees, minutes, seconds:** type `12°30°15°`. Pressing °′″ on a decimal answer switches it to d°m′s″, and pressing it again switches back.
+- **ENG:** moves the exponent in steps of 3, for example 1234 → 1.234×10³ → 0.001234×10⁶. **ENG ←** goes the other way.
+- **Pol / Rec:** `Pol(3,4)` gives r = 5 and θ = 53.13… They are stored in x and y.
+- **DEL on an answer does nothing,** and pressing **=** again doesn't repeat the calculation.
+
+### SETUP (MENU or SHIFT MENU)
+
+| Option | Choices |
+|---|---|
+| 1: Angle Unit | Degree (default), Radian, Gradian. Shown as D, R or G on the screen. |
+| 2: Number Format | Norm 1, Norm 2 (default), Fix 0–9 decimal places, Sci 1–10 significant digits |
+| 3: Fraction | ab/c (mixed) or d/c (improper, default) |
+| 4: Results | Fraction when exact (default), or always decimal |
+| 5: Separator | Thousands separators on (default) or off |
+
+Choosing an option closes SETUP. Press AC to leave without changing anything.
+
+**RESET** (SHIFT 9, then =) restores the settings and clears the variables, Ans and history.
+
+## Keyboard
+
+| Key | Does |
+|---|---|
+| `0`–`9`, `.` or `,` | Digits and decimal point |
+| `+` `-` `*` or `x` `/` `^` | Operators. `-` where a number is expected is a negative sign. |
+| `(` `)` | Brackets |
+| `!` `%` | Factorial, percent |
+| `s` `c` `t` | sin, cos, tan |
+| `l` `n` `r` | log, ln, square root |
+| `p` `e` `a` | π, e, Ans |
+| Enter or `=` | Calculate |
+| Backspace | DEL |
+| Escape or Delete | AC |
+| Arrow keys | Arrow pad |
+
+Shortcuts that use Ctrl, Cmd or Alt are left to the browser.
+
+## Project structure
+
+```
+pages/index.html                     The page: screen and all 50 keys
+styles/index.css                     The look, all CSS
+scripts/calculator-helpers.js        Shared helpers: rounding, fractions, number formatting
+scripts/basic-calculator.js          The core: + − × ÷, brackets, %, fractions, editing, memory, history
+scripts/scientific-calculator.js     Adds powers, logs, trig, variables, SETUP and more to the core
+scripts/main.js                      Connects the calculator to the page, keyboard and saved state
+tests/basic-calculator.test.js       Unit tests for the basic calculator and extend()
+tests/scientific-calculator.test.js  Unit tests for every scientific key and function
+tests/browser.test.js                End-to-end tests in a real browser
+tests/browser-harness.js             Drives headless Chrome or Edge for the browser tests
+docs/screenshot.png                  The picture at the top of this README
+package.json                         Test scripts
+```
+
+The three calculator scripts have no DOM code, so they run in the browser (as the globals `CalculatorHelpers`, `BasicCalculator` and `ScientificCalculator`) and in Node (with `require`). They're loaded in that order.
+
+The scientific calculator is the basic one plus an extension: `BasicCalculator.extend({...})` takes extra tokens, keys, maths functions, commands, menus and answer views. The page passes key names to `calc.press(key)`, then draws the result of `calc.getDisplay()`.
+
+## Tests
+
+You need Node.js 22 or newer. There's nothing to install.
+
+```sh
+npm test               # everything
+npm run test:unit      # calculators only
+npm run test:browser   # real browser only
+```
+
+- **Unit tests** cover every key and function, rounding, errors, editing, history, memory, settings, saving and restoring state, and 500 random expressions checked against JavaScript's own arithmetic.
+- **Browser tests** open the page in headless Chrome or Edge and use it with real mouse clicks and key presses. They check:
+  - The page loads without errors, and its keys match the engine's keys.
+  - Fractions are drawn stacked, and the arrow-pad wedges never overlap.
+  - Memory survives a reload, and the page still works when browser storage is blocked.
+  - The layout fits at eight screen sizes, from 320×568 phones to desktops.
+
+The browser tests find Chrome or Edge in the usual install locations. To use a different browser, set `CHROME_PATH` to its path. If no browser is found, those tests are skipped.

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="A scientific calculator with fractions, powers, roots, trigonometry, memory and keyboard support.">
+    <meta name="theme-color" content="#2a2b2f">
+    <title>Javascript Calculator</title>
+    <link rel="stylesheet" href="../styles/index.css">
+</head>
+<body>
+
+    <main id="calc" aria-label="Scientific calculator">
+        <div class="col col-left">
+        <div class="brand">
+            <span class="brand-name">Javascript Calculator</span>
+            <span class="brand-model">NATURAL DISPLAY</span>
+        </div>
+
+        <!-- Screen -->
+        <section class="lcd-frame">
+            <div class="lcd" id="lcd" role="status" aria-live="polite" aria-atomic="false">
+                <div class="status" aria-hidden="true">
+                    <span data-ind="shift">S</span>
+                    <span data-ind="alpha">A</span>
+                    <span data-ind="memory">M</span>
+                    <span data-ind="sto">STO</span>
+                    <span data-ind="rcl">RCL</span>
+                    <span data-ind="angle" class="on">D</span>
+                    <span data-ind="fix">FIX</span>
+                    <span data-ind="sci">SCI</span>
+                    <span class="spacer"></span>
+                    <span data-ind="up">▲</span>
+                    <span data-ind="down">▼</span>
+                </div>
+                <div class="lcd-input" id="lcd-input" aria-label="Expression"></div>
+                <div class="lcd-output" id="lcd-output" aria-label="Result"></div>
+                <div class="lcd-menu" id="lcd-menu" hidden></div>
+            </div>
+        </section>
+
+        <!-- SHIFT, ALPHA, arrows, MENU, ON and the four keys beside the arrows -->
+        <section class="top-keys" aria-label="Control keys">
+            <div class="cell c-shift">
+                <div class="lbl"><span class="l-shift">SHIFT</span></div>
+                <button type="button" class="key round" data-key="shift" aria-label="Shift"></button>
+            </div>
+            <div class="cell c-alpha">
+                <div class="lbl"><span class="l-alpha">ALPHA</span></div>
+                <button type="button" class="key round" data-key="alpha" aria-label="Alpha"></button>
+            </div>
+
+            <div class="dpad" role="group" aria-label="Cursor keys">
+                <button type="button" class="pad up" data-key="up" aria-label="Up"><i></i></button>
+                <button type="button" class="pad left" data-key="left" aria-label="Left"><i></i></button>
+                <button type="button" class="pad right" data-key="right" aria-label="Right"><i></i></button>
+                <button type="button" class="pad down" data-key="down" aria-label="Down"><i></i></button>
+                <span class="pad-centre" aria-hidden="true"></span>
+            </div>
+
+            <div class="cell c-menu">
+                <div class="lbl"><span class="l-plain">MENU</span> <span class="l-shift">SETUP</span></div>
+                <button type="button" class="key round" data-key="menu" aria-label="Menu, setup"></button>
+            </div>
+            <div class="cell c-on">
+                <div class="lbl"><span class="l-plain">ON</span></div>
+                <button type="button" class="key round" data-key="on" aria-label="On"></button>
+            </div>
+
+            <div class="cell c-optn">
+                <div class="lbl"></div>
+                <button type="button" class="key fn" data-key="optn" aria-label="Options: hyperbolic functions">OPTN</button>
+            </div>
+            <div class="cell c-cube">
+                <div class="lbl"></div>
+                <button type="button" class="key fn" data-key="cube" aria-label="Cube"><i>x</i><sup>3</sup></button>
+            </div>
+            <div class="cell c-abs">
+                <div class="lbl"></div>
+                <button type="button" class="key fn" data-key="abs" aria-label="Absolute value">Abs</button>
+            </div>
+            <div class="cell c-logab">
+                <div class="lbl"></div>
+                <button type="button" class="key fn" data-key="logab" aria-label="Log to a base">log<sub class="box"></sub><span class="box"></span></button>
+            </div>
+        </section>
+
+        </div>
+
+        <div class="col col-right">
+        <!-- Function keys -->
+        <section class="fn-keys" aria-label="Function keys">
+            <div class="cell">
+                <div class="lbl"><span class="l-shift"><span class="box sm"></span><span class="mini-frac"><span class="box sm"></span><span class="box sm"></span></span></span></div>
+                <button type="button" class="key fn" data-key="frac" aria-label="Fraction"><span class="frac-icon"><span class="box"></span><span class="box"></span></span></button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift"><sup>3</sup>√<span class="box sm"></span></span></div>
+                <button type="button" class="key fn" data-key="sqrt" aria-label="Square root">√<span class="box"></span></button>
+            </div>
+            <div class="cell">
+                <div class="lbl"></div>
+                <button type="button" class="key fn" data-key="square" aria-label="Square"><i>x</i><sup>2</sup></button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift"><sup><span class="box sm"></span></sup>√<span class="box sm"></span></span></div>
+                <button type="button" class="key fn" data-key="pow" aria-label="Power"><i>x</i><sup class="box"></sup></button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">10<sup><span class="box sm"></span></sup></span></div>
+                <button type="button" class="key fn" data-key="log" aria-label="Logarithm">log</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift"><i>e</i><sup><span class="box sm"></span></sup></span></div>
+                <button type="button" class="key fn" data-key="ln" aria-label="Natural logarithm">ln</button>
+            </div>
+
+            <div class="cell">
+                <div class="lbl"><span></span><span class="l-alpha">A</span></div>
+                <button type="button" class="key fn" data-key="neg" aria-label="Negative">(−)</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">FACT</span><span class="l-alpha">B</span></div>
+                <button type="button" class="key fn" data-key="dms" aria-label="Degrees minutes seconds">° ′ ″</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift"><i>x</i>!</span><span class="l-alpha">C</span></div>
+                <button type="button" class="key fn" data-key="inverse" aria-label="Reciprocal"><i>x</i><sup>−1</sup></button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">sin<sup>−1</sup></span><span class="l-alpha">D</span></div>
+                <button type="button" class="key fn" data-key="sin" aria-label="Sine">sin</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">cos<sup>−1</sup></span><span class="l-alpha">E</span></div>
+                <button type="button" class="key fn" data-key="cos" aria-label="Cosine">cos</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">tan<sup>−1</sup></span><span class="l-alpha">F</span></div>
+                <button type="button" class="key fn" data-key="tan" aria-label="Tangent">tan</button>
+            </div>
+
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">RECALL</span></div>
+                <button type="button" class="key fn" data-key="sto" aria-label="Store">STO</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">←</span></div>
+                <button type="button" class="key fn" data-key="eng" aria-label="Engineering notation">ENG</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"></div>
+                <button type="button" class="key fn" data-key="lparen" aria-label="Open bracket">(</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">,</span><span class="l-alpha"><i>x</i></span></div>
+                <button type="button" class="key fn" data-key="rparen" aria-label="Close bracket">)</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">a<sup>b</sup>⁄<sub>c</sub>⇔<sup>d</sup>⁄<sub>c</sub></span><span class="l-alpha"><i>y</i></span></div>
+                <button type="button" class="key fn" data-key="sd" aria-label="Fraction or decimal">S⇔D</button>
+            </div>
+            <div class="cell">
+                <div class="lbl"><span class="l-shift">M−</span><span class="l-alpha">M</span></div>
+                <button type="button" class="key fn" data-key="mplus" aria-label="Memory plus">M+</button>
+            </div>
+        </section>
+
+        <!-- Number keys -->
+        <section class="num-keys" aria-label="Number keys">
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="7">7</button></div>
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="8">8</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">RESET</span></div><button type="button" class="key num" data-key="9">9</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">INS</span><span class="l-alpha">UNDO</span></div><button type="button" class="key yellow" data-key="del" aria-label="Delete">DEL</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">OFF</span></div><button type="button" class="key yellow" data-key="ac" aria-label="All clear">AC</button></div>
+
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="4">4</button></div>
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="5">5</button></div>
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="6">6</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">nPr</span></div><button type="button" class="key num" data-key="mul" aria-label="Multiply">×</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">nCr</span></div><button type="button" class="key num" data-key="div" aria-label="Divide">÷</button></div>
+
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="1">1</button></div>
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="2">2</button></div>
+            <div class="cell"><div class="lbl"></div><button type="button" class="key num" data-key="3">3</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">Pol</span></div><button type="button" class="key num" data-key="add" aria-label="Plus">+</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">Rec</span></div><button type="button" class="key num" data-key="sub" aria-label="Minus">−</button></div>
+
+            <div class="cell"><div class="lbl"><span class="l-shift">Rnd</span></div><button type="button" class="key num" data-key="0">0</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">Ran#</span><span class="l-alpha">RanInt</span></div><button type="button" class="key num" data-key="dot" aria-label="Decimal point">•</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">π</span><span class="l-alpha"><i>e</i></span></div><button type="button" class="key num small-text" data-key="exp" aria-label="Times ten to the power">×10<sup><i>x</i></sup></button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">%</span></div><button type="button" class="key num small-text" data-key="ans" aria-label="Previous answer">Ans</button></div>
+            <div class="cell"><div class="lbl"><span class="l-shift">≈</span></div><button type="button" class="key num" data-key="equals" aria-label="Equals">=</button></div>
+        </section>
+        </div>
+    </main>
+
+    <script src="../scripts/calculator-helpers.js"></script>
+    <script src="../scripts/basic-calculator.js"></script>
+    <script src="../scripts/scientific-calculator.js"></script>
+    <script src="../scripts/main.js"></script>
+</body>
+</html>

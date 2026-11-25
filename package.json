@@ -1,0 +1,14 @@
+{
+  "name": "javascript-calculator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A scientific calculator for the browser with natural display, fractions, trigonometry, memory and keyboard support. No build step: open pages/index.html.",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\"",
+    "test:unit": "node --test tests/basic-calculator.test.js tests/scientific-calculator.test.js",
+    "test:browser": "node --test tests/browser.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
