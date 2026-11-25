@@ -263,6 +263,17 @@ body {
     line-height: 1.05;
 }
 
+/* nth root: the small index sits up against the root sign */
+.screen .nth-root {
+    white-space: nowrap;
+}
+
+.screen .root-index {
+    font-size: 0.58em;
+    vertical-align: 0.75em;
+    margin-right: -0.25em;
+}
+
 /* Empty box waiting for input */
 .screen .placeholder {
     display: inline-block;

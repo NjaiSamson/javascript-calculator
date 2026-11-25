@@ -3,14 +3,14 @@
  * Ans, M+ and M−, history and errors.
  *
  * scientific-calculator.js builds on it with extend(), which takes extra tokens, keys,
- * maths, commands, menus and answer views. See buildCalculator() for what an extension can add.
+ * maths, templates, commands, menus and answer views. See buildCalculator() for the list.
  */
 (function (root) {
     'use strict'
 
     const Helpers = typeof require === 'function' ? require('./calculator-helpers.js') : root.CalculatorHelpers
     const {
-        CalculatorError, roundToPrecision, ensureValid, toFraction, escapeHtml, textPart, lineBreakPart,
+        CalculatorError, throwMathError, roundToPrecision, ensureValid, toFraction, escapeHtml, textPart, lineBreakPart,
         numberToParts, fractionToParts, partsToText, partsToHtml,
     } = Helpers
 
@@ -23,10 +23,11 @@
     // After these, − means a negative sign
     const KINDS_BEFORE_A_NUMBER = [
         'operator', 'negative', 'power', 'function', 'openBracket', 'comma', 'timesTenPower',
-        'fractionStart', 'mixedFractionStart', 'mixedFractionWhole', 'fractionBar',
+        'templateStart', 'templateSeparator',
     ]
-    // The pieces of a fraction template: start, (whole number marker,) bar, end
-    const FRACTION_PIECES = ['fractionStart', 'mixedFractionStart', 'mixedFractionWhole', 'fractionBar', 'fractionEnd']
+    // A value ends with one of these, so x^■ straight after it raises that value
+    const KINDS_THAT_END_A_VALUE = ['digit', 'decimalPoint', 'closeBracket', 'constant', 'variable', 'postfix', 'templateEnd', 'degreeMark']
+    const TEMPLATE_PIECE_KINDS = ['templateStart', 'templateSeparator', 'templateEnd']
 
     const BASIC = {
         // [kind, ids, text shown]. Every key press adds one token, so DEL removes "sin(" in one go.
@@ -34,20 +35,34 @@
             ['digit', ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']],
             ['decimalPoint', ['.']],
             ['operator', ['+', '−', '×', '÷']],
-            // A fraction is a template: fraction( top ⌟ bottom ), or mixed( whole ⌟ top ⌟ bottom )
-            ['fractionStart', ['fraction('], ''],
-            ['mixedFractionStart', ['mixed('], ''],
-            ['mixedFractionWhole', ['mixedWhole'], '⌟'],
-            ['fractionBar', ['fractionBar'], '⌟'],
-            ['fractionEnd', ['fractionEnd'], ''],
             ['negative', ['negative'], '-'],
             ['postfix', ['%']],
             ['openBracket', ['(']],
             ['closeBracket', [')']],
             ['constant', ['Ans']],
         ],
+        // Templates have boxes to fill in. Their pieces are tokens: a start, separators between boxes, and an end.
+        templates: {
+            fraction: {
+                pieces: [['fraction(', ''], ['fractionBar', '⌟'], ['fractionEnd', '']],
+                usesNumberBefore: true,     // 3 then ⊟ gives 3 over □
+                verticalBoxes: [0, 1],      // ▲ goes to the top box, ▼ to the bottom
+                evaluate: ([top, bottom], position) => (bottom === 0 ? throwMathError(position) : top / bottom),
+                html: ([top, bottom]) => fractionHtml(top, bottom),
+            },
+            mixedFraction: {
+                pieces: [['mixed(', ''], ['mixedWhole', '⌟'], ['mixedBar', '⌟'], ['mixedEnd', '']],
+                usesNumberBefore: true,
+                verticalBoxes: [1, 2],
+                evaluate: ([whole, top, bottom], position) => {
+                    if (bottom === 0) throwMathError(position)
+                    return whole < 0 ? whole - top / bottom : whole + top / bottom
+                },
+                html: ([whole, top, bottom]) => `<span class="fraction-whole">${whole}</span>${fractionHtml(top, bottom)}`,
+            },
+        },
         // What each key does on its own, after SHIFT and after ALPHA.
-        // 'type:x' types token x, anything else is a command.
+        // 'type:x' types token x, 'template:name' inserts a template, anything else is a command.
         keys: {
             shift: {},
             alpha: {},
@@ -56,7 +71,7 @@
             left: { normal: 'cursorLeft' },
             right: { normal: 'cursorRight' },
             on: { normal: 'powerOn' },
-            fraction: { normal: 'insertFraction', shift: 'insertMixedFraction' },
+            fraction: { normal: 'template:fraction', shift: 'template:mixedFraction' },
             negative: { normal: 'type:negative' },
             openBracket: { normal: 'type:(' },
             closeBracket: { normal: 'type:)' },
@@ -98,9 +113,14 @@
         },
     }
 
+    function fractionHtml(top, bottom) {
+        return `<span class="fraction"><span class="fraction-numerator">${top}</span>` +
+            `<span class="fraction-denominator">${bottom}</span></span>`
+    }
+
     const EXTENSION_TABLES = [
         'keyboard', 'binaryOperators', 'powers', 'postfixOperators', 'constants', 'functions',
-        'renderers', 'commands', 'modes', 'views', 'settings',
+        'templates', 'renderers', 'commands', 'modes', 'views', 'settings',
     ]
 
     function combineWithBasic(extension) {
@@ -147,33 +167,33 @@
     }
 
     /**
-     * Finds the fraction templates in an expression, inner ones included.
-     * Each is { start, wholeMarker, bar, end } as token positions; wholeMarker is null for a proper fraction.
+     * Finds the templates in an expression, inner ones included.
+     * Each is { name, start, separators, end } as token positions, plus its boxes as [from, to] ranges.
      */
-    function findFractions(tokens, kindOf) {
-        const fractions = []
+    function findTemplates(tokens, kindOf, templateNameOf) {
+        const found = []
         const open = []
         tokens.forEach((id, index) => {
             const kind = kindOf(id)
-            if (kind === 'fractionStart' || kind === 'mixedFractionStart') {
-                open.push({ start: index, wholeMarker: null, bar: null, end: null })
-            } else if (kind === 'mixedFractionWhole' && open.length) {
-                open[open.length - 1].wholeMarker = index
-            } else if (kind === 'fractionBar' && open.length) {
-                open[open.length - 1].bar = index
-            } else if (kind === 'fractionEnd' && open.length) {
-                const fraction = open.pop()
-                fraction.end = index
-                fractions.push(fraction)
+            if (kind === 'templateStart') {
+                open.push({ name: templateNameOf[id], start: index, separators: [], end: null })
+            } else if (kind === 'templateSeparator' && open.length) {
+                open[open.length - 1].separators.push(index)
+            } else if (kind === 'templateEnd' && open.length) {
+                const template = open.pop()
+                template.end = index
+                const edges = [template.start, ...template.separators, template.end]
+                template.boxes = edges.slice(0, -1).map((edge, box) => [edge + 1, edges[box + 1]])
+                found.push(template)
             }
         })
-        return fractions
+        return found
     }
 
-    function makeEvaluator(config, kindOf) {
+    function makeEvaluator(config, kindOf, templateNameOf) {
         /**
-         * Works out an expression. Priority, highest first: brackets and functions, postfix (x² %),
-         * powers and roots, fractions, implied multiplication (2π), (−), nPr nCr, × ÷, then + −.
+         * Works out an expression. Priority, highest first: brackets, functions and templates,
+         * postfix (x² %), powers, implied multiplication (2π), (−), nPr nCr, × ÷, then + −.
          * @returns {{ value: number } | { pair: number[], labels: string[], saveTo?: object }}
          * @throws {CalculatorError}
          */
@@ -230,8 +250,7 @@
             }
 
             const startsAValue = () =>
-                isAt('number') || isAt('constant') || isAt('variable') || isAt('openBracket') || isAt('function') ||
-                isAt('fractionStart') || isAt('mixedFractionStart')
+                isAt('number') || isAt('constant') || isAt('variable') || isAt('openBracket') || isAt('function') || isAt('templateStart')
 
             function impliedProduct() {
                 let value = powers()
@@ -240,28 +259,6 @@
                     value = ensureValid(value * powers(), position)
                 }
                 return value
-            }
-
-            function expectPiece(type) {
-                if (isAt(type)) i++
-                else throwSyntaxError()
-            }
-
-            // fraction( top ⌟ bottom ) or mixed( whole ⌟ top ⌟ bottom ). Every box must be filled in.
-            function fractionTemplate() {
-                const mixed = isAt('mixedFractionStart')
-                i++
-                const whole = mixed ? sum() : 0
-                if (mixed) expectPiece('mixedFractionWhole')
-                const numerator = sum()
-                const barPosition = currentPosition()
-                expectPiece('fractionBar')
-                const denominator = sum()
-                if (isAt('fractionEnd')) i++
-                else if (i < lexemes.length) throwSyntaxError()
-                if (denominator === 0) throw new CalculatorError('Math', barPosition)
-                const part = numerator / denominator
-                return ensureValid(whole < 0 ? whole - part : whole + part, barPosition)
             }
 
             function powers() {
@@ -283,12 +280,32 @@
                 return value
             }
 
-            // Closing brackets can be left off at the end of the expression or of a fraction's box
-            const atEndOfBox = () => i < lexemes.length && FRACTION_PIECES.includes(lexemes[i].type) &&
-                lexemes[i].type !== 'fractionStart' && lexemes[i].type !== 'mixedFractionStart'
+            // Closing brackets can be left off at the end of the expression or of a template's box
+            const atEndOfBox = () => isAt('templateSeparator') || isAt('templateEnd')
             function closeBracket() {
                 if (isAt('closeBracket')) i++
                 else if (i < lexemes.length && !atEndOfBox()) throwSyntaxError()
+            }
+
+            // Reads each box of a template in turn. Every box must be filled in.
+            function template() {
+                const { value: startId, position } = lexemes[i++]
+                const definition = config.templates[templateNameOf[startId]]
+                const boxValues = []
+                const boxCount = definition.pieces.length - 1
+                for (let box = 0; box < boxCount; box++) {
+                    boxValues.push(sum())
+                    const isLastBox = box === boxCount - 1
+                    if (!isLastBox) {
+                        if (isAt('templateSeparator')) i++
+                        else throwSyntaxError()
+                    } else if (isAt('templateEnd')) {
+                        i++
+                    } else if (i < lexemes.length) {
+                        throwSyntaxError()
+                    }
+                }
+                return ensureValid(definition.evaluate(boxValues, position, context), position)
             }
 
             function primary() {
@@ -312,7 +329,7 @@
                     closeBracket()
                     return value
                 }
-                if (lexeme.type === 'fractionStart' || lexeme.type === 'mixedFractionStart') return fractionTemplate()
+                if (lexeme.type === 'templateStart') return template()
                 const mathsFunction = lexeme.type === 'function' && config.functions[lexeme.value]
                 if (mathsFunction) {
                     i++
@@ -352,6 +369,8 @@
      * - tokens, keys, keyboard and variables
      * - maths: binaryOperators (nPr), powers (^), postfixOperators (x²), constants (π),
      *   functions (sin), afterNumber(value, reader), and wholeExpression(reader, context) for Pol(
+     * - templates with boxes to fill in (pieces, evaluate, html, and optionally usesNumberBefore,
+     *   verticalBoxes and tokenAfterValue)
      * - renderers for drawing tokens on screen
      * - settings, readSettings(saved, settings) and environment(settings)
      * - commands, modes (with handleKey() and menu()), views, viewForNewAnswer() and indicators()
@@ -359,11 +378,24 @@
     function buildCalculator(extension = {}) {
         const config = combineWithBasic(extension)
 
+        // Template pieces become tokens too: a start, separators and an end
+        const templateNameOf = {}
+        Object.entries(config.templates).forEach(([name, definition]) => {
+            const ids = definition.pieces.map(([id]) => id)
+            templateNameOf[ids[0]] = name
+            config.tokens.push(
+                ['templateStart', [ids[0]], definition.pieces[0][1]],
+                ...definition.pieces.slice(1, -1).map(([id, text]) => ['templateSeparator', [id], text]),
+                ['templateEnd', [ids[ids.length - 1]], definition.pieces[ids.length - 1][1]],
+            )
+        })
+
         const TOKENS = {}
         config.tokens.forEach(([kind, ids, text]) => ids.forEach((id) => { TOKENS[id] = { id, kind, text: text === undefined ? id : text } }))
         const KEY_ACTIONS = config.keys
         const kindOf = (id) => TOKENS[id].kind
-        const evaluate = makeEvaluator(config, kindOf)
+        const evaluate = makeEvaluator(config, kindOf, templateNameOf)
+        const templatesIn = (tokens) => findTemplates(tokens, kindOf, templateNameOf)
 
         // STO and RECALL pick a variable by its key, without ALPHA
         const VARIABLE_FOR_KEY = {}
@@ -480,6 +512,13 @@
                 return state.settings.resultFormat === 'fraction' && canShowAsFraction() ? 'fraction' : 'decimal'
             }
 
+            const isTemplatePiece = (id) => id !== undefined && TEMPLATE_PIECE_KINDS.includes(kindOf(id))
+            const isNumberToken = (id) => id !== undefined && (kindOf(id) === 'digit' || kindOf(id) === 'decimalPoint')
+            const valueEndsAtCursor = () => {
+                const tokenBefore = state.tokens[state.cursor - 1]
+                return tokenBefore !== undefined && KINDS_THAT_END_A_VALUE.includes(kindOf(tokenBefore))
+            }
+
             function insertToken(id) {
                 if (state.mode === 'result') {
                     // Operators carry on from the answer, anything else starts afresh
@@ -498,8 +537,8 @@
                     state.tokens = ['Ans']
                     state.cursor = 1
                 }
-                // Typing over never replaces part of a fraction template
-                const replacing = state.overwriteMode && state.cursor < state.tokens.length && !isFractionPiece(state.tokens[state.cursor])
+                // Typing over never replaces part of a template
+                const replacing = state.overwriteMode && state.cursor < state.tokens.length && !isTemplatePiece(state.tokens[state.cursor])
                 if (state.tokens.length >= LONGEST_EXPRESSION && !replacing) return
 
                 saveUndoStep()
@@ -508,25 +547,29 @@
                 state.cursor++
             }
 
-            const isFractionPiece = (id) => id !== undefined && FRACTION_PIECES.includes(kindOf(id))
-            const isNumberToken = (id) => id !== undefined && (kindOf(id) === 'digit' || kindOf(id) === 'decimalPoint')
-
             /**
-             * Inserts an empty fraction (or mixed fraction) with the cursor in its first box.
-             * A number typed just before the cursor becomes the top (or the whole number) instead.
+             * Inserts an empty template, such as a fraction, with the cursor in its first box.
+             * Some templates use a number typed just before the cursor as their first box instead.
              */
-            function insertFraction(mixed) {
-                if (state.mode === 'result') clearInput()      // a fraction starts a new calculation
+            function insertTemplate(name) {
+                const definition = config.templates[name]
+                // x^■ straight after a value raises that value, like 2^(3)
+                if (definition.tokenAfterValue && state.mode === 'input' && valueEndsAtCursor()) {
+                    return insertToken(definition.tokenAfterValue)
+                }
+                if (state.mode === 'result') clearInput()      // a template starts a new calculation
                 if (state.mode !== 'input') return
-                const pieces = mixed ? ['mixed(', 'mixedWhole', 'fractionBar', 'fractionEnd'] : ['fraction(', 'fractionBar', 'fractionEnd']
+                const pieces = definition.pieces.map(([id]) => id)
                 if (state.tokens.length + pieces.length > LONGEST_EXPRESSION) return
                 saveUndoStep()
 
                 let numberStart = state.cursor
-                while (isNumberToken(state.tokens[numberStart - 1])) numberStart--
+                if (definition.usesNumberBefore) {
+                    while (isNumberToken(state.tokens[numberStart - 1])) numberStart--
+                }
                 const [start, ...rest] = pieces
                 if (numberStart < state.cursor) {
-                    // 3 then ⊟ gives 3 over □, with the cursor in the bottom (or in the top, for a mixed fraction)
+                    // The number goes in the first box, and the cursor moves on to the second
                     state.tokens.splice(numberStart, 0, start)
                     state.tokens.splice(state.cursor + 1, 0, ...rest)
                     state.cursor += 2
@@ -536,22 +579,21 @@
                 }
             }
 
-            // The fraction template that a token belongs to, as one of its pieces
-            const fractionOfPiece = (index) => findFractions(state.tokens, kindOf)
-                .find((fraction) => [fraction.start, fraction.wholeMarker, fraction.bar, fraction.end].includes(index))
+            const templateOfPiece = (index) => templatesIn(state.tokens)
+                .find((template) => [template.start, ...template.separators, template.end].includes(index))
 
             function deleteToken() {
                 const target = state.overwriteMode && state.cursor < state.tokens.length ? state.cursor : state.cursor - 1
                 if (target < 0) return
 
-                // DEL on part of a fraction removes the whole fraction if it's empty, and otherwise steps into it
-                if (isFractionPiece(state.tokens[target])) {
-                    const fraction = fractionOfPiece(target)
-                    const pieceCount = fraction && (fraction.wholeMarker === null ? 3 : 4)
-                    if (fraction && fraction.end - fraction.start + 1 === pieceCount) {
+                // DEL on part of a template removes it if all its boxes are empty, and otherwise steps into it
+                if (isTemplatePiece(state.tokens[target])) {
+                    const template = templateOfPiece(target)
+                    const pieceCount = template && template.separators.length + 2
+                    if (template && template.end - template.start + 1 === pieceCount) {
                         saveUndoStep()
-                        state.tokens.splice(fraction.start, pieceCount)
-                        state.cursor = fraction.start
+                        state.tokens.splice(template.start, pieceCount)
+                        state.cursor = template.start
                     } else if (target === state.cursor - 1) {
                         state.cursor--
                     }
@@ -563,15 +605,17 @@
                 if (target === state.cursor - 1) state.cursor--
             }
 
-            // ▲ and ▼ move between the top and bottom of the fraction the cursor is in. Returns false if it isn't in one.
-            function moveBetweenFractionBoxes(direction) {
-                const enclosing = findFractions(state.tokens, kindOf)
-                    .filter((fraction) => fraction.start < state.cursor && state.cursor <= fraction.end)
-                    .sort((a, b) => (b.start - a.start))[0]     // the innermost
+            // ▲ and ▼ move between the top and bottom of a fraction. Returns false if the cursor isn't in one.
+            function moveBetweenBoxes(direction) {
+                const enclosing = templatesIn(state.tokens)
+                    .filter((template) => config.templates[template.name].verticalBoxes)
+                    .filter((template) => template.start < state.cursor && state.cursor <= template.end)
+                    .sort((first, second) => second.start - first.start)[0]     // the innermost
                 if (!enclosing) return false
-                const inTop = state.cursor <= enclosing.bar
-                if (direction === 'down' && inTop) state.cursor = enclosing.end
-                else if (direction === 'up' && !inTop) state.cursor = enclosing.bar
+                const [topBox, bottomBox] = config.templates[enclosing.name].verticalBoxes
+                const currentBox = enclosing.boxes.findIndex(([from, to]) => from <= state.cursor && state.cursor <= to)
+                if (direction === 'down' && currentBox !== bottomBox) state.cursor = enclosing.boxes[bottomBox][1]
+                else if (direction === 'up' && currentBox === bottomBox) state.cursor = enclosing.boxes[topBox][1]
                 return true
             }
 
@@ -639,6 +683,7 @@
             const calculator = {
                 state,
                 insertToken,
+                insertTemplate,
                 calculate,
                 clearInput,
                 editAt,
@@ -674,6 +719,7 @@
                 if (extensionMode) return extensionMode.handleKey(action, key, calculator)
 
                 if (action.startsWith('type:')) return insertToken(action.replace('type:', ''))
+                if (action.startsWith('template:')) return insertTemplate(action.replace('template:', ''))
                 if (config.commands[action]) return config.commands[action](calculator, action)
 
                 const typing = state.mode === 'input'
@@ -698,13 +744,11 @@
                         else if (state.tokens.length) state.cursor = state.cursor === state.tokens.length ? 0 : state.cursor + 1
                         break
                     case 'historyBack':
-                        if (!(typing && moveBetweenFractionBoxes('up'))) browseHistory(-1)
+                        if (!(typing && moveBetweenBoxes('up'))) browseHistory(-1)
                         break
                     case 'historyForward':
-                        if (!(typing && moveBetweenFractionBoxes('down'))) browseHistory(1)
+                        if (!(typing && moveBetweenBoxes('down'))) browseHistory(1)
                         break
-                    case 'insertFraction': insertFraction(false); break
-                    case 'insertMixedFraction': insertFraction(true); break
                     case 'confirmReset': state.mode = 'confirmReset'; break
                     case 'memoryPlus': addToMemory(1); break
                     case 'memoryMinus': addToMemory(-1); break
@@ -741,8 +785,8 @@
                 })
                 const closeOf = (index) => (closingBracketOf[index] !== undefined ? closingBracketOf[index] : tokens.length)
 
-                const fractionStartingAt = {}
-                findFractions(tokens, kindOf).forEach((fraction) => { fractionStartingAt[fraction.start] = fraction })
+                const templateStartingAt = {}
+                templatesIn(tokens).forEach((template) => { templateStartingAt[template.start] = template })
 
                 const tokenHtml = (id) => {
                     const text = id === 'negative' ? '−' : escapeHtml(TOKENS[id].text)
@@ -755,25 +799,17 @@
                 }
                 const drawing = { tokens, kindOf, cursorIfAt, box, closeOf, drawRange: (from, to) => drawRange(from, to) }
 
-                // The whole number (if mixed), then the top over the bottom
-                function fractionHtml({ start, wholeMarker, bar, end }) {
-                    const whole = wholeMarker === null ? '' : `<span class="fraction-whole">${box(start + 1, wholeMarker)}</span>`
-                    const topStart = wholeMarker === null ? start + 1 : wholeMarker + 1
-                    return cursorIfAt(start) + whole +
-                        `<span class="fraction"><span class="fraction-numerator">${box(topStart, bar)}</span>` +
-                        `<span class="fraction-denominator">${box(bar + 1, end)}</span></span>`
-                }
-
                 function drawRange(from, to) {
                     let html = ''
                     let index = from
                     while (index < to) {
                         const id = tokens[index]
 
-                        const fraction = fractionStartingAt[index]
-                        if (fraction && fraction.end < to) {
-                            html += fractionHtml(fraction)
-                            index = fraction.end + 1
+                        const template = templateStartingAt[index]
+                        if (template && template.end < to) {
+                            const boxesHtml = template.boxes.map(([boxFrom, boxTo]) => box(boxFrom, boxTo))
+                            html += cursorIfAt(index) + config.templates[template.name].html(boxesHtml)
+                            index = template.end + 1
                             continue
                         }
 

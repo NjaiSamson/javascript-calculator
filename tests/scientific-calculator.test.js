@@ -156,6 +156,42 @@ describe('fractions', () => {
     test('mixed fraction setting', () => assert.equal(answerAfter('shift menu 3 1 7 divide 4 equals'), '1⌟3⌟4'))
 })
 
+describe('typing roots and powers', () => {
+    test('■√ on an empty screen gives empty boxes, not Ans', () => {
+        assert.equal(expressionAfter('shift power'), 'ˣ√')
+        assert.equal(answerAfter('shift power 4 right 1 2 equals'), '1.8612097182')     // the 4th root of 12
+    })
+    test('■√ right after an answer starts a new root, not Ans', () => {
+        assert.equal(answerAfter('2 add 2 equals shift power 4 right 1 2 equals'), '1.8612097182')
+    })
+    test('a number typed first becomes the index', () => {
+        assert.equal(answerAfter('4 shift power 1 2 equals'), '1.8612097182')
+        assert.equal(answerAfter('3 shift power 2 7 right add 1 equals'), '4')
+    })
+    test('odd roots of negatives, and even ones are errors', () => {
+        assert.equal(answerAfter('shift power 3 right negative 8 equals'), '-2')
+        assert.equal(answerAfter('shift power 2 right negative 4 equals'), 'Math ERROR')
+    })
+    test('an empty index or root is a Syntax ERROR', () => {
+        assert.equal(answerAfter('shift power right 8 equals'), 'Syntax ERROR')
+        assert.equal(answerAfter('shift power 4 equals'), 'Syntax ERROR')
+    })
+    test('x^■ on an empty screen or after an answer gives empty boxes, not Ans', () => {
+        assert.equal(answerAfter('power 2 right 1 0 equals'), '1,024')
+        assert.equal(answerAfter('5 equals power 2 right 3 equals'), '8')
+    })
+    test('x^■ straight after a number raises it', () => {
+        assert.equal(answerAfter('2 power 1 0 equals'), '1,024')
+        assert.equal(answerAfter('1 2 power fraction 1 down 4 equals'), '1.8612097182')   // 12 to the power ¼
+    })
+    test('x² after an answer still carries on from it', () => assert.equal(answerAfter('5 equals square equals'), '25'))
+    test('DEL on an empty root removes it', () => assert.equal(expressionAfter('5 add shift power delete'), '5+'))
+    test('the root is drawn with a small index', () => {
+        const html = pressAndShow('shift power 4 right 1 2').expressionHtml
+        assert.match(html, /class="root-index"><span class="token">4<\/span><\/sup><span class="square-root">√<span class="radicand"><span class="token">1/)
+    })
+})
+
 describe('powers and roots', () => {
     test('x²', () => assert.equal(answerAfter('1 2 square equals'), '144'))
     test('x³', () => assert.equal(answerAfter('3 cube equals'), '27'))

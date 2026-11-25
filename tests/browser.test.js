@@ -63,6 +63,18 @@ describe('calculator in a real browser', { skip: !browserPath && 'no Chrome or E
         assert.equal((await browser.readScreen()).answer, '32')
     })
 
+    test('the 4th root of 12, starting with ■√ after an answer', async () => {
+        await browser.openPage()
+        await browser.clickKeys('2', 'add', '2', 'equals', 'shift', 'power')
+        const emptyRoot = await browser.evaluate(`({
+            emptyBoxes: document.querySelectorAll('#screen-expression .placeholder').length,
+            cursorInIndex: Boolean(document.querySelector('#screen-expression .root-index .cursor')),
+        })`)
+        assert.deepEqual(emptyRoot, { emptyBoxes: 2, cursorInIndex: true })
+        await browser.clickKeys('4', 'right', '1', '2', 'equals')
+        assert.equal((await browser.readScreen()).answer, '1.8612097182')
+    })
+
     test('S⇔D switches to a decimal', async () => {
         await browser.openPage()
         await browser.clickKeys('1', 'divide', '3', 'equals', 'fractionDecimal')
