@@ -39,13 +39,28 @@ describe('calculator in a real browser', { skip: !browserPath && 'no Chrome or E
 
     test('fractions are drawn stacked', async () => {
         await browser.openPage()
-        await browser.clickKeys('1', 'fraction', '3', 'add', '1', 'fraction', '4', 'equals')
+        await browser.clickKeys('1', 'fraction', '3', 'right', 'add', '1', 'fraction', '4', 'equals')
         const numeratorsAboveDenominators = await browser.evaluate(`[...document.querySelectorAll('.screen .fraction')].map((fraction) => {
             const [numerator, denominator] = fraction.children
             return numerator.getBoundingClientRect().bottom <= denominator.getBoundingClientRect().top + 1
         })`)
         assert.deepEqual(numeratorsAboveDenominators, [true, true, true])
         assert.equal((await browser.readScreen()).answer, '712')
+    })
+
+    test('⊟ after an answer gives empty boxes to fill in, not Ans', async () => {
+        await browser.openPage()
+        await browser.clickKeys('2', 'add', '2', 'equals', 'fraction')
+        const emptyFraction = await browser.evaluate(`({
+            text: document.getElementById('screen-expression').textContent,
+            emptyBoxes: document.querySelectorAll('#screen-expression .placeholder').length,
+            cursorInTop: Boolean(document.querySelector('#screen-expression .fraction-numerator .cursor')),
+        })`)
+        assert.deepEqual(emptyFraction, { text: '', emptyBoxes: 2, cursorInTop: true })
+        await browser.clickKeys('3', 'down', '4', 'equals')
+        assert.equal((await browser.readScreen()).answer, '34')
+        await browser.clickKeys('shift', 'fraction', '1', 'right', '1', 'right', '2', 'equals')
+        assert.equal((await browser.readScreen()).answer, '32')
     })
 
     test('S⇔D switches to a decimal', async () => {

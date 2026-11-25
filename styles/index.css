@@ -266,11 +266,20 @@ body {
 /* Empty box waiting for input */
 .screen .placeholder {
     display: inline-block;
-    width: 0.55em;
-    height: 0.75em;
-    vertical-align: -0.08em;
-    border: max(1px, 0.06em) dashed currentColor;
-    opacity: 0.6;
+    width: 0.6em;
+    height: 0.8em;
+    vertical-align: -0.1em;
+    border: max(1px, 0.07em) dashed currentColor;
+    opacity: 0.7;
+}
+
+/* Fractions being typed are a little bigger, so their boxes are easy to see */
+.screen-expression .fraction {
+    font-size: 0.78em;
+}
+
+.screen-expression .fraction-whole {
+    font-size: 1em;
 }
 
 .cursor {

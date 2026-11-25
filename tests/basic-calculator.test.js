@@ -22,7 +22,8 @@ describe('basic calculator', () => {
     test('fractions and S⇔D', () => {
         assert.equal(answerAfter('1 divide 3 equals'), '1⌟3')
         assert.equal(answerAfter('1 divide 3 equals fractionDecimal'), '0.333333333333')
-        assert.equal(answerAfter('1 fraction 2 add 1 fraction 4 equals'), '3⌟4')
+        assert.equal(answerAfter('1 fraction 2 right add 1 fraction 4 equals'), '3⌟4')
+        assert.equal(answerAfter('5 equals fraction 1 down 2 equals'), '1⌟2')
         assert.equal(answerAfter('7 divide 4 equals shift fractionDecimal'), '1⌟3⌟4')
     })
     test('% and (−)', () => {
