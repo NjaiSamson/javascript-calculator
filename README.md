@@ -2,7 +2,7 @@
 
 A scientific calculator for the browser, built to look and work like a real handheld one. It has a natural display: you type a whole expression, and fractions, powers and roots are drawn the way they look on paper.
 
-It's written in plain HTML, CSS and JavaScript, with no libraries, images, web fonts or build step. The whole look, from the case and the screen to the keys, is made with CSS.
+It's written in plain HTML, CSS and JavaScript, with no libraries, images (apart from the browser-tab icon), web fonts or build step. The whole look, from the case and the screen to the keys, is made with CSS.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="The calculator showing 98×65 = 6,370" width="380">
@@ -11,6 +11,21 @@ It's written in plain HTML, CSS and JavaScript, with no libraries, images, web f
 ## Getting started
 
 Open [pages/index.html](pages/index.html) in a browser. That's it: it works offline, straight from the file.
+
+## Putting it online with Netlify
+
+The project is ready for Netlify as it is. [netlify.toml](netlify.toml) shows the calculator at the site's root address, so the link you share is simply `https://your-site.netlify.app/`. It also:
+
+- shows [404.html](404.html) for any address that doesn't exist
+- keeps project files that aren't part of the site (`tests/`, `package.json`, `netlify.toml`) from being served
+- adds standard security headers
+
+There's no build step. Either way below, leave the build command empty and the publish directory as the project root.
+
+- **From GitHub (recommended):** push the project to a GitHub repository, then in Netlify choose **Add new site → Import an existing project** and pick the repository. Each push updates the site.
+- **Drag and drop:** drop the project folder onto [app.netlify.com/drop](https://app.netlify.com/drop).
+
+To pick a nicer address, rename the site in Netlify under **Site configuration → Change site name**.
 
 ## Features
 
@@ -122,7 +137,11 @@ Shortcuts that use Ctrl, Cmd or Alt are left to the browser.
 
 ```
 pages/index.html                     The page: screen and all 50 keys
+404.html                             "Page not found" page for Netlify
+favicon.svg                          The browser-tab icon
+netlify.toml                         Netlify settings: root address, 404 page, security headers
 styles/index.css                     The look, all CSS
+styles/404.css                       Styles for the 404 page
 scripts/calculator-helpers.js        Shared helpers: rounding, fractions, number formatting
 scripts/basic-calculator.js          The core: + − × ÷, brackets, %, fractions, editing, memory, history
 scripts/scientific-calculator.js     Adds powers, logs, trig, variables, SETUP and more to the core
