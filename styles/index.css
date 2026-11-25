@@ -18,6 +18,7 @@
     --shift-label-color: #d9a441;
     --alpha-label-color: #e0698f;
     --plain-label-color: #cfd0d2;
+    --author-name-color: #f2c623;
 }
 
 * {
@@ -91,6 +92,17 @@ body {
 .brand-name {
     font-weight: 700;
     color: #c4c5ca;
+    white-space: nowrap;
+}
+
+.brand-author {
+    font-weight: 400;
+    color: #9c9da3;
+}
+
+.author-name {
+    font-weight: 700;
+    color: var(--author-name-color);
 }
 
 /* Screen */
