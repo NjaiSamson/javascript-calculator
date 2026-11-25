@@ -99,7 +99,10 @@ Each key has up to three functions. Press **SHIFT** (gold labels) or **ALPHA** (
   - If you've just typed a number, ⊟ uses it as the top (or as the whole number, for SHIFT ⊟).
   - Each box can hold a whole expression, like `(1+2)/3`.
   - **▲** and **▼** move between the top and bottom to change them. DEL on an empty fraction removes it.
-- **Starting with an operator** uses the last answer: pressing `+ 5` gives `Ans+5`. A digit, function or fraction starts a new calculation.
+- **Roots and powers:** **SHIFT x^■** (■√□) gives an empty root. Type the small index, press **▶**, then type what goes under the root. For the 4th root of 12, press SHIFT x^■, 4, ▶, 12, =. A number typed first becomes the index: `4` SHIFT x^■ `12`.
+  - **x^■** straight after a number raises it (`2` x^■ `10` is 2¹⁰). On an empty screen or after an answer, it gives empty boxes for the base and the power.
+  - To raise to a fraction, put one in the power box: `12` x^■ ⊟ `1` ▼ `4` is 12^¼.
+- **Starting with an operator** uses the last answer: pressing `+ 5` gives `Ans+5`. A digit, function, fraction, root or power starts a new calculation.
 - **STO:** after an answer (or with an expression typed), press **STO** then a variable's key. You don't need ALPHA. For example, **STO** **(−)** stores the value in A.
 - **M+ / M−:** add the current answer, or the typed expression, to M. The **M** indicator shows while M isn't zero.
 - **Degrees, minutes, seconds:** type `12°30°15°`. Pressing °′″ on a decimal answer switches it to d°m′s″, and pressing it again switches back.

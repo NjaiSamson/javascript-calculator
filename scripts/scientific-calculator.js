@@ -417,7 +417,7 @@
             ['operator', ['nCr'], 'C'],
             ['postfix', ['²', '³', '⁻¹', '!']],
             ['degreeMark', ['°']],
-            ['power', ['^(', 'ˣ√(']],
+            ['power', ['^(']],
             ['function', [...Object.keys(FUNCTIONS), 'Pol(', 'Rec(']],
             ['comma', [',']],
             ['constant', ['π', 'e', 'Ran#']],
@@ -431,7 +431,7 @@
             logBase: { normal: 'type:logₐ(' },
             squareRoot: { normal: 'type:√(', shift: 'type:∛(' },
             square: { normal: 'type:²' },
-            power: { normal: 'type:^(', shift: 'type:ˣ√(' },
+            power: { normal: 'template:power', shift: 'template:nthRoot' },
             log: { normal: 'type:log(', shift: 'type:10^(' },
             naturalLog: { normal: 'type:ln(', shift: 'type:e^(' },
             negative: { alpha: 'type:A' },
@@ -464,7 +464,24 @@
         },
         powers: {
             '^(': (base, exponent, position) => power(base, exponent, position),
-            'ˣ√(': (index, radicand, position) => nthRoot(index, radicand, position),
+        },
+        templates: {
+            // x^■: straight after a value it's ^( on that value; otherwise empty boxes for the base and the power
+            power: {
+                pieces: [['powerOf(', ''], ['raisedTo', '^'], ['powerEnd', '']],
+                tokenAfterValue: '^(',
+                evaluate: ([base, exponent], position) => power(base, exponent, position),
+                html: ([base, exponent]) => `${base}<sup class="power">${exponent}</sup>`,
+            },
+            // ■√□: the small index first, then what's under the root. 4 then ■√ uses 4 as the index.
+            nthRoot: {
+                pieces: [['root(', ''], ['rootOf', 'ˣ√'], ['rootEnd', '']],
+                usesNumberBefore: true,
+                evaluate: ([index, radicand], position) => nthRoot(index, radicand, position),
+                html: ([index, radicand]) =>
+                    `<span class="nth-root"><sup class="root-index">${index}</sup>` +
+                    `<span class="square-root">√<span class="radicand">${radicand}</span></span></span>`,
+            },
         },
         postfixOperators: {
             '²': (value) => value * value,
