@@ -1,105 +1,117 @@
 // Connects the page to the scientific calculator
-const calcEl = document.getElementById('calc')
-const lcd = document.getElementById('lcd')
-const inputEl = document.getElementById('lcd-input')
-const outputEl = document.getElementById('lcd-output')
-const menuEl = document.getElementById('lcd-menu')
-const indicators = document.querySelectorAll('[data-ind]')
+const calculatorElement = document.getElementById('calculator')
+const screenElement = document.getElementById('screen')
+const expressionElement = document.getElementById('screen-expression')
+const answerElement = document.getElementById('screen-answer')
+const menuElement = document.getElementById('screen-menu')
+const indicatorElements = document.querySelectorAll('[data-indicator]')
 
 const STORAGE_KEY = 'js-calculator-state'
-const calc = ScientificCalculator.createCalculator()
+const PRESS_FLASH_MS = 120
+const calculator = ScientificCalculator.createCalculator()
 
 // Like a real calculator, settings and memory are kept between visits
 try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved) calc.importState(JSON.parse(saved))
+    const savedState = localStorage.getItem(STORAGE_KEY)
+    if (savedState) calculator.importState(JSON.parse(savedState))
 } catch { /* storage blocked or corrupt: start fresh */ }
 
-function save() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(calc.exportState())) } catch { /* ignore */ }
+function saveState() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(calculator.exportState()))
+    } catch { /* storage blocked: nothing to do */ }
+}
+
+function showMenu(menu) {
+    menuElement.innerHTML = ''
+    const title = document.createElement('div')
+    title.className = 'menu-title'
+    title.textContent = menu.title
+    menuElement.append(title)
+
+    // "1:Angle Unit  Deg" puts the label on the left and the current value on the right
+    menu.lines.forEach((line) => {
+        const row = document.createElement('div')
+        row.className = 'menu-row'
+        line.split(/\s{2,}/).forEach((text) => {
+            const column = document.createElement('span')
+            column.textContent = text
+            row.append(column)
+        })
+        menuElement.append(row)
+    })
 }
 
 function render() {
-    const d = calc.getDisplay()
+    const display = calculator.getDisplay()
 
-    lcd.classList.toggle('off', !d.power)
-    calcEl.classList.toggle('shift-on', d.indicators.shift)
-    calcEl.classList.toggle('alpha-on', d.indicators.alpha)
+    screenElement.classList.toggle('off', !display.poweredOn)
+    calculatorElement.classList.toggle('shift-on', display.indicators.shift)
+    calculatorElement.classList.toggle('alpha-on', display.indicators.alpha)
 
-    indicators.forEach((el) => {
-        const name = el.dataset.ind
-        const value = d.indicators[name]
-        if (name === 'angle') el.textContent = value
-        el.classList.toggle('on', d.power && Boolean(value))
+    indicatorElements.forEach((element) => {
+        const name = element.dataset.indicator
+        const value = display.indicators[name]
+        if (name === 'angleUnit') element.textContent = value
+        element.classList.toggle('is-on', display.poweredOn && Boolean(value))
     })
 
-    const showMenu = d.screen === 'menu'
-    menuEl.hidden = !showMenu
-    inputEl.hidden = showMenu
-    outputEl.hidden = showMenu
+    const menuShown = display.screen === 'menu'
+    menuElement.hidden = !menuShown
+    expressionElement.hidden = menuShown
+    answerElement.hidden = menuShown
 
-    if (showMenu) {
-        menuEl.innerHTML = ''
-        const title = document.createElement('div')
-        title.className = 'menu-title'
-        title.textContent = d.menu.title
-        menuEl.append(title)
-        d.menu.lines.forEach((line) => {
-            const row = document.createElement('div')
-            row.className = 'menu-row'
-            line.split(/\s{2,}/).forEach((part) => {
-                const cell = document.createElement('span')
-                cell.textContent = part
-                row.append(cell)
-            })
-            menuEl.append(row)
-        })
+    if (menuShown) {
+        showMenu(display.menu)
     } else {
-        inputEl.innerHTML = d.inputHtml      // safe: built from the engine's own fixed text
-        outputEl.innerHTML = d.outputHtml
-        outputEl.classList.toggle('two-lines', d.outputText.includes('\n'))
+        expressionElement.innerHTML = display.expressionHtml      // safe: built from the engine's own fixed text
+        answerElement.innerHTML = display.answerHtml
+        answerElement.classList.toggle('two-lines', display.answerText.includes('\n'))
         keepCursorInView()
     }
-    save()
+    saveState()
 }
 
 // Long expressions scroll sideways so the cursor stays visible
 function keepCursorInView() {
-    const cursor = inputEl.querySelector('.cursor')
+    const cursor = expressionElement.querySelector('.cursor')
     if (!cursor) {
-        inputEl.scrollLeft = 0
+        expressionElement.scrollLeft = 0
         return
     }
-    const left = cursor.offsetLeft - inputEl.offsetLeft
-    if (left < inputEl.scrollLeft + 8) inputEl.scrollLeft = Math.max(0, left - 24)
-    else if (left > inputEl.scrollLeft + inputEl.clientWidth - 8) inputEl.scrollLeft = left - inputEl.clientWidth + 24
+    const margin = 8
+    const cursorLeft = cursor.offsetLeft - expressionElement.offsetLeft
+    const visibleLeft = expressionElement.scrollLeft
+    const visibleRight = visibleLeft + expressionElement.clientWidth
+    if (cursorLeft < visibleLeft + margin) expressionElement.scrollLeft = Math.max(0, cursorLeft - 3 * margin)
+    else if (cursorLeft > visibleRight - margin) expressionElement.scrollLeft = cursorLeft - expressionElement.clientWidth + 3 * margin
 }
 
-function press(keys) {
-    calc.pressKeys(keys)
+function pressKeys(keys) {
+    calculator.pressKeys(keys)
     render()
 }
 
-calcEl.addEventListener('click', (event) => {
+calculatorElement.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-key]')
-    if (button) press([button.dataset.key])
+    if (button) pressKeys([button.dataset.key])
 })
 
 // Shows the matching key being pressed
 function flashKey(key) {
-    const button = calcEl.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    const button = calculatorElement.querySelector(`[data-key="${CSS.escape(key)}"]`)
     if (!button) return
     button.classList.add('is-pressed')
-    setTimeout(() => button.classList.remove('is-pressed'), 120)
+    setTimeout(() => button.classList.remove('is-pressed'), PRESS_FLASH_MS)
 }
 
 document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return   // leave browser shortcuts alone
-    const keys = ScientificCalculator.keyToKeys(event.key)
+    const keys = ScientificCalculator.calculatorKeysFor(event.key)
     if (!keys) return
 
     event.preventDefault()   // so Enter doesn't also click the focused key
-    press(keys)
+    pressKeys(keys)
     keys.forEach(flashKey)
 })
 

@@ -5,453 +5,504 @@
 (function (root) {
     'use strict'
 
-    const H = typeof require === 'function' ? require('./calculator-helpers.js') : root.CalculatorHelpers
-    const Basic = typeof require === 'function' ? require('./basic-calculator.js') : root.BasicCalculator
-    const { CalcError, mathError, round, check, isWhole, toFraction, trimZeros, plain, separate, txt, sup, partsToText } = H
+    const Helpers = typeof require === 'function' ? require('./calculator-helpers.js') : root.CalculatorHelpers
+    const BasicCalculator = typeof require === 'function' ? require('./basic-calculator.js') : root.BasicCalculator
+    const {
+        CalculatorError, throwMathError, roundToPrecision, ensureValid, isWholeNumber, toFraction,
+        trimTrailingZeros, fullNumberText, addDigitSeparators, textPart, superscriptPart, partsToText,
+    } = Helpers
 
     const VARIABLES = ['A', 'B', 'C', 'D', 'E', 'F', 'x', 'y', 'M']
-    const OPTN_ITEMS = ['sinh(', 'cosh(', 'tanh(', 'sinh⁻¹(', 'cosh⁻¹(', 'tanh⁻¹(']
-    const ANGLE_NAMES = { deg: 'Deg', rad: 'Rad', gra: 'Gra' }
+    const HYPERBOLIC_FUNCTIONS = ['sinh(', 'cosh(', 'tanh(', 'sinh⁻¹(', 'cosh⁻¹(', 'tanh⁻¹(']
+    const ANGLE_UNIT_NAMES = { degrees: 'Deg', radians: 'Rad', gradians: 'Gra' }
+    const ANGLE_UNIT_LETTERS = { degrees: 'D', radians: 'R', gradians: 'G' }
 
-    const toRad = (x, angle) => (angle === 'deg' ? x * Math.PI / 180 : angle === 'gra' ? x * Math.PI / 200 : x)
-    const fromRad = (x, angle) => (angle === 'deg' ? x * 180 / Math.PI : angle === 'gra' ? x * 200 / Math.PI : x)
+    function toRadians(angle, unit) {
+        if (unit === 'degrees') return angle * Math.PI / 180
+        if (unit === 'gradians') return angle * Math.PI / 200
+        return angle
+    }
+
+    function fromRadians(angle, unit) {
+        if (unit === 'degrees') return angle * 180 / Math.PI
+        if (unit === 'gradians') return angle * 200 / Math.PI
+        return angle
+    }
 
     // Exact at multiples of 90°, so sin 180° is 0 and tan 90° is an error
-    function trig(name, x, pos, angle) {
-        const degrees = angle === 'deg' ? x : angle === 'gra' ? x * 0.9 : null
-        if (degrees !== null && isWhole(degrees / 90)) {
-            const k = ((Math.round(degrees / 90) % 4) + 4) % 4
-            if (name === 'sin') return [0, 1, 0, -1][k]
-            if (name === 'cos') return [1, 0, -1, 0][k]
-            if (k % 2) mathError(pos)
+    function trigonometry(name, angle, position, unit) {
+        const degrees = unit === 'degrees' ? angle : unit === 'gradians' ? angle * 0.9 : null
+        if (degrees !== null && isWholeNumber(degrees / 90)) {
+            const quarterTurns = ((Math.round(degrees / 90) % 4) + 4) % 4
+            if (name === 'sin') return [0, 1, 0, -1][quarterTurns]
+            if (name === 'cos') return [1, 0, -1, 0][quarterTurns]
+            if (quarterTurns % 2) throwMathError(position)
             return 0
         }
-        const r = toRad(x, angle)
-        if (name === 'tan' && Math.abs(Math.cos(r)) < 1e-14) mathError(pos)
-        const v = name === 'sin' ? Math.sin(r) : name === 'cos' ? Math.cos(r) : Math.tan(r)
-        return Math.abs(v) < 1e-14 ? 0 : v
+        const radians = toRadians(angle, unit)
+        if (name === 'tan' && Math.abs(Math.cos(radians)) < 1e-14) throwMathError(position)
+        const value = name === 'sin' ? Math.sin(radians) : name === 'cos' ? Math.cos(radians) : Math.tan(radians)
+        return Math.abs(value) < 1e-14 ? 0 : value
     }
 
-    function power(b, e, pos) {
-        if (b === 0 && e <= 0) mathError(pos)
-        if (b < 0 && !isWhole(e)) {
-            const f = toFraction(e, 99)          // odd roots of negatives are fine: (−8)^(1⌟3) = −2
-            if (!f || f.d % 2 === 0) mathError(pos)
-            return check((Math.abs(f.n) % 2 ? -1 : 1) * Math.pow(-b, e), pos)
+    function power(base, exponent, position) {
+        if (base === 0 && exponent <= 0) throwMathError(position)
+        if (base < 0 && !isWholeNumber(exponent)) {
+            // odd roots of negatives are fine: (−8)^(1⌟3) = −2
+            const fraction = toFraction(exponent, 99)
+            if (!fraction || fraction.denominator % 2 === 0) throwMathError(position)
+            const sign = Math.abs(fraction.numerator) % 2 ? -1 : 1
+            return ensureValid(sign * Math.pow(-base, exponent), position)
         }
-        return check(Math.pow(b, isWhole(e) ? Math.round(e) : e), pos)
+        return ensureValid(Math.pow(base, isWholeNumber(exponent) ? Math.round(exponent) : exponent), position)
     }
 
-    function nthRoot(n, x, pos) {
-        if (n === 0) mathError(pos)
-        if (x < 0) {
-            if (!isWhole(n) || Math.round(n) % 2 === 0) mathError(pos)
-            return check(-Math.pow(-x, 1 / n), pos)
+    function nthRoot(index, radicand, position) {
+        if (index === 0) throwMathError(position)
+        if (radicand < 0) {
+            if (!isWholeNumber(index) || Math.round(index) % 2 === 0) throwMathError(position)
+            return ensureValid(-Math.pow(-radicand, 1 / index), position)
         }
-        return check(Math.pow(x, 1 / n), pos)
+        return ensureValid(Math.pow(radicand, 1 / index), position)
     }
 
-    function factorial(x, pos) {
-        if (!isWhole(x) || x < 0 || x > 69) mathError(pos)
-        let r = 1
-        for (let k = 2; k <= Math.round(x); k++) r *= k
-        return r
+    function factorial(number, position) {
+        if (!isWholeNumber(number) || number < 0 || number > 69) throwMathError(position)
+        let product = 1
+        for (let factor = 2; factor <= Math.round(number); factor++) product *= factor
+        return product
     }
 
-    function arrangements(n, r, kind, pos) {
-        if (!isWhole(n) || !isWhole(r) || r < 0 || n < r || n >= 1e10) mathError(pos)
+    // nPr counts ordered picks of r from n, nCr unordered ones
+    function arrangements(n, r, kind, position) {
+        if (!isWholeNumber(n) || !isWholeNumber(r) || r < 0 || n < r || n >= 1e10) throwMathError(position)
         n = Math.round(n)
         r = Math.round(r)
-        let v = 1
+        let count = 1
         if (kind === 'nPr') {
-            for (let k = 0; k < r; k++) v *= n - k
+            for (let k = 0; k < r; k++) count *= n - k
         } else {
             r = Math.min(r, n - r)
-            for (let k = 1; k <= r; k++) v = v * (n - r + k) / k
-            v = Math.round(v)
+            for (let k = 1; k <= r; k++) count = count * (n - r + k) / k
+            count = Math.round(count)
         }
-        return v
+        return count
     }
 
-    function roundToFormat(x, format) {
-        if (format.type === 'fix') return Number(x.toFixed(format.n))
-        if (format.type === 'sci') return Number(x.toPrecision(format.n || 10))
-        return round(x)
+    function roundToNumberFormat(value, numberFormat) {
+        if (numberFormat.style === 'fixed') return Number(value.toFixed(numberFormat.digits))
+        if (numberFormat.style === 'scientific') return Number(value.toPrecision(numberFormat.digits || 10))
+        return roundToPrecision(value)
     }
 
     // 12.5 → 12°30′0″
-    function toDMS(v) {
-        const sign = v < 0 ? '-' : ''
-        const total = Math.round(Math.abs(v) * 360000) / 100
-        const d = Math.floor(total / 3600)
-        const m = Math.floor((total - d * 3600) / 60)
-        const s = trimZeros((total - d * 3600 - m * 60).toFixed(2))
-        return `${sign}${d}°${m}′${s}″`
+    function toDegreesMinutesSeconds(value) {
+        const sign = value < 0 ? '-' : ''
+        const totalSeconds = Math.round(Math.abs(value) * 360000) / 100
+        const degrees = Math.floor(totalSeconds / 3600)
+        const minutes = Math.floor((totalSeconds - degrees * 3600) / 60)
+        const seconds = trimTrailingZeros((totalSeconds - degrees * 3600 - minutes * 60).toFixed(2))
+        return `${sign}${degrees}°${minutes}′${seconds}″`
     }
 
     // 360 → [[2, 3], [3, 2], [5, 1]]
-    function primeFactors(n) {
-        const out = []
-        for (let p = 2; p * p <= n; p += p === 2 ? 1 : 2) {
+    function primeFactors(number) {
+        const factors = []
+        for (let prime = 2; prime * prime <= number; prime += prime === 2 ? 1 : 2) {
             let count = 0
-            while (n % p === 0) { n /= p; count++ }
-            if (count) out.push([p, count])
+            while (number % prime === 0) { number /= prime; count++ }
+            if (count) factors.push([prime, count])
         }
-        if (n > 1) out.push([n, 1])
-        return out
+        if (number > 1) factors.push([number, 1])
+        return factors
     }
 
     // 1234 → 1.234×10³, and each step moves the exponent by 3
-    function engParts(v, step, settings) {
-        const exp = (v === 0 ? 0 : Math.floor(Math.floor(Math.log10(Math.abs(round(v)))) / 3) * 3) + step * 3
-        const mant = round(v / Math.pow(10, exp))
-        return [txt(separate(plain(mant), settings)), txt('×10'), sup(exp)]
+    function engineeringParts(value, step, settings) {
+        const nearestThree = value === 0 ? 0 : Math.floor(Math.floor(Math.log10(Math.abs(roundToPrecision(value)))) / 3) * 3
+        const exponent = nearestThree + step * 3
+        const mantissa = roundToPrecision(value / Math.pow(10, exponent))
+        return [textPart(addDigitSeparators(fullNumberText(mantissa), settings)), textPart('×10'), superscriptPart(exponent)]
     }
 
-    function factParts(n) {
+    function primeFactorParts(number) {
         const parts = []
-        primeFactors(n).forEach(([p, count], k) => {
-            if (k) parts.push(txt('×'))
-            parts.push(txt(String(p)))
-            if (count > 1) parts.push(sup(count))
+        primeFactors(number).forEach(([prime, count], index) => {
+            if (index) parts.push(textPart('×'))
+            parts.push(textPart(String(prime)))
+            if (count > 1) parts.push(superscriptPart(count))
         })
-        return parts.length ? parts : [txt('1')]
+        return parts.length ? parts : [textPart('1')]
     }
 
-    const one = (run) => ({ run: ([x], pos, ctx) => run(x, pos, ctx) })
-    const two = (run) => ({ args: 2, run: ([x, y], pos, ctx) => run(x, y, pos, ctx) })
-    const inRange = (ok, v, pos) => (ok ? v : mathError(pos))
+    const oneArgument = (run) => ({ run: ([x], position, context) => run(x, position, context) })
+    const twoArguments = (run) => ({ argumentCount: 2, run: ([x, y], position, context) => run(x, y, position, context) })
+    const onlyIf = (allowed, value, position) => (allowed ? value : throwMathError(position))
 
     const FUNCTIONS = {
-        'sin(': one((x, pos, ctx) => trig('sin', x, pos, ctx.angle)),
-        'cos(': one((x, pos, ctx) => trig('cos', x, pos, ctx.angle)),
-        'tan(': one((x, pos, ctx) => trig('tan', x, pos, ctx.angle)),
-        'sin⁻¹(': one((x, pos, ctx) => inRange(Math.abs(x) <= 1, fromRad(Math.asin(x), ctx.angle), pos)),
-        'cos⁻¹(': one((x, pos, ctx) => inRange(Math.abs(x) <= 1, fromRad(Math.acos(x), ctx.angle), pos)),
-        'tan⁻¹(': one((x, pos, ctx) => fromRad(Math.atan(x), ctx.angle)),
-        'sinh(': one(Math.sinh),
-        'cosh(': one(Math.cosh),
-        'tanh(': one(Math.tanh),
-        'sinh⁻¹(': one(Math.asinh),
-        'cosh⁻¹(': one((x, pos) => inRange(x >= 1, Math.acosh(x), pos)),
-        'tanh⁻¹(': one((x, pos) => inRange(Math.abs(x) < 1, Math.atanh(x), pos)),
-        'log(': one((x, pos) => inRange(x > 0, Math.log10(x), pos)),
-        'ln(': one((x, pos) => inRange(x > 0, Math.log(x), pos)),
-        'logₐ(': two((base, x, pos) => inRange(base > 0 && base !== 1 && x > 0, Math.log(x) / Math.log(base), pos)),
-        '10^(': one((x, pos) => power(10, x, pos)),
-        'e^(': one(Math.exp),
-        '√(': one((x, pos) => inRange(x >= 0, Math.sqrt(x), pos)),
-        '∛(': one(Math.cbrt),
-        'Abs(': one(Math.abs),
-        'Rnd(': one((x, pos, ctx) => roundToFormat(x, ctx.format)),
-        'RanInt#(': two((a, b, pos, ctx) => {
-            if (!isWhole(a) || !isWhole(b) || a > b || b - a >= 1e10) mathError(pos)
-            return Math.round(a) + Math.floor(ctx.random() * (Math.round(b) - Math.round(a) + 1))
+        'sin(': oneArgument((x, position, context) => trigonometry('sin', x, position, context.angleUnit)),
+        'cos(': oneArgument((x, position, context) => trigonometry('cos', x, position, context.angleUnit)),
+        'tan(': oneArgument((x, position, context) => trigonometry('tan', x, position, context.angleUnit)),
+        'sin⁻¹(': oneArgument((x, position, context) => onlyIf(Math.abs(x) <= 1, fromRadians(Math.asin(x), context.angleUnit), position)),
+        'cos⁻¹(': oneArgument((x, position, context) => onlyIf(Math.abs(x) <= 1, fromRadians(Math.acos(x), context.angleUnit), position)),
+        'tan⁻¹(': oneArgument((x, position, context) => fromRadians(Math.atan(x), context.angleUnit)),
+        'sinh(': oneArgument(Math.sinh),
+        'cosh(': oneArgument(Math.cosh),
+        'tanh(': oneArgument(Math.tanh),
+        'sinh⁻¹(': oneArgument(Math.asinh),
+        'cosh⁻¹(': oneArgument((x, position) => onlyIf(x >= 1, Math.acosh(x), position)),
+        'tanh⁻¹(': oneArgument((x, position) => onlyIf(Math.abs(x) < 1, Math.atanh(x), position)),
+        'log(': oneArgument((x, position) => onlyIf(x > 0, Math.log10(x), position)),
+        'ln(': oneArgument((x, position) => onlyIf(x > 0, Math.log(x), position)),
+        'logₐ(': twoArguments((base, x, position) =>
+            onlyIf(base > 0 && base !== 1 && x > 0, Math.log(x) / Math.log(base), position)),
+        '10^(': oneArgument((x, position) => power(10, x, position)),
+        'e^(': oneArgument(Math.exp),
+        '√(': oneArgument((x, position) => onlyIf(x >= 0, Math.sqrt(x), position)),
+        '∛(': oneArgument(Math.cbrt),
+        'Abs(': oneArgument(Math.abs),
+        'Rnd(': oneArgument((x, position, context) => roundToNumberFormat(x, context.numberFormat)),
+        'RanInt#(': twoArguments((lowest, highest, position, context) => {
+            if (!isWholeNumber(lowest) || !isWholeNumber(highest) || lowest > highest || highest - lowest >= 1e10) {
+                throwMathError(position)
+            }
+            const low = Math.round(lowest)
+            return low + Math.floor(context.random() * (Math.round(highest) - low + 1))
         }),
     }
 
     // Degrees°minutes°seconds° right after a number
-    function afterNumber(value, p) {
-        if (!p.at('dms')) return value
-        p.take()
-        for (const scale of [60, 3600]) {
-            if (!p.at('num')) break
-            const mark = p.peek(1)
-            if (!mark || mark.type !== 'dms') p.syntax(mark ? mark.pos : p.end)
-            value += p.take().v / scale
-            p.take()
+    function readDegreesMinutesSeconds(degrees, reader) {
+        if (!reader.isAt('degreeMark')) return degrees
+        reader.take()
+        let value = degrees
+        for (const unitsPerDegree of [60, 3600]) {
+            if (!reader.isAt('number')) break
+            const mark = reader.peek(1)
+            if (!mark || mark.type !== 'degreeMark') reader.throwSyntaxError(mark ? mark.position : reader.endPosition)
+            value += reader.take().value / unitsPerDegree
+            reader.take()
         }
         return value
     }
 
     // Pol( and Rec( give two answers, so they must be the whole expression
-    function whole(p, ctx) {
-        const first = p.peek()
-        if (first.type !== 'func' || (first.v !== 'Pol(' && first.v !== 'Rec(')) return null
-        p.take()
-        const a = p.expression()
-        if (!p.at('comma')) p.syntax()
-        p.take()
-        const b = p.expression()
-        p.closeBracket()
-        if (!p.done) p.syntax()
+    function readPolarOrRectangular(reader, context) {
+        const first = reader.peek()
+        if (first.type !== 'function' || (first.value !== 'Pol(' && first.value !== 'Rec(')) return null
+        reader.take()
+        const a = reader.readSum()
+        if (!reader.isAt('comma')) reader.throwSyntaxError()
+        reader.take()
+        const b = reader.readSum()
+        reader.closeBracket()
+        if (!reader.finished) reader.throwSyntaxError()
 
-        if (first.v === 'Pol(') {
-            const r = round(check(Math.hypot(a, b), 0))
-            const theta = round(a === 0 && b === 0 ? 0 : fromRad(Math.atan2(b, a), ctx.angle))
-            return { pair: [r, theta], labels: ['r', 'θ'], store: { x: r, y: theta } }
+        if (first.value === 'Pol(') {
+            const distance = roundToPrecision(ensureValid(Math.hypot(a, b), 0))
+            const angle = roundToPrecision(a === 0 && b === 0 ? 0 : fromRadians(Math.atan2(b, a), context.angleUnit))
+            return { pair: [distance, angle], labels: ['r', 'θ'], saveTo: { x: distance, y: angle } }
         }
-        const rad = toRad(b, ctx.angle)
-        const tidy = (v) => round(Math.abs(v) < 1e-14 * Math.abs(a) ? 0 : v)
-        const x = tidy(a * Math.cos(rad))
-        const y = tidy(a * Math.sin(rad))
-        return { pair: [x, y], labels: ['x', 'y'], store: { x, y } }
+        const radians = toRadians(b, context.angleUnit)
+        const tidy = (value) => roundToPrecision(Math.abs(value) < 1e-14 * Math.abs(a) ? 0 : value)
+        const x = tidy(a * Math.cos(radians))
+        const y = tidy(a * Math.sin(radians))
+        return { pair: [x, y], labels: ['x', 'y'], saveTo: { x, y } }
     }
 
     // Raised powers, square roots under a bar, and a raised exponent after ×10
     const RENDERERS = {
-        '^(': (r, k, to) => {
-            const end = Math.min(r.closeOf(k), to)
-            return { html: r.cur(k) + `<sup class="pw">${r.box(k + 1, end)}</sup>`, next: end < to ? end + 1 : end }
-        },
-        '√(': (r, k, to) => {
-            const end = Math.min(r.closeOf(k), to)
+        '^(': (drawing, index, to) => {
+            const end = Math.min(drawing.closeOf(index), to)
             return {
-                html: r.cur(k) + `<span class="sqrt">√<span class="radicand">${r.box(k + 1, end)}</span></span>`,
+                html: drawing.cursorIfAt(index) + `<sup class="power">${drawing.box(index + 1, end)}</sup>`,
                 next: end < to ? end + 1 : end,
             }
         },
-        exp: (r, k, to) => {
-            let e = k + 1
-            if (r.list[e] === 'neg' || r.list[e] === '−') e++
-            while (e < to && r.kindOf(r.list[e]) === 'digit') e++
-            e = Math.min(e, to)
-            return { html: r.cur(k) + '<span class="t">×10</span>' + `<sup class="pw">${r.seg(k + 1, e)}${r.cur(e)}</sup>`, next: e }
+        '√(': (drawing, index, to) => {
+            const end = Math.min(drawing.closeOf(index), to)
+            return {
+                html: drawing.cursorIfAt(index) +
+                    `<span class="square-root">√<span class="radicand">${drawing.box(index + 1, end)}</span></span>`,
+                next: end < to ? end + 1 : end,
+            }
+        },
+        timesTenPower: (drawing, index, to) => {
+            const { tokens, kindOf } = drawing
+            let end = index + 1
+            if (tokens[end] === 'negative' || tokens[end] === '−') end++
+            while (end < to && kindOf(tokens[end]) === 'digit') end++
+            end = Math.min(end, to)
+            return {
+                html: drawing.cursorIfAt(index) + '<span class="token">×10</span>' +
+                    `<sup class="power">${drawing.drawRange(index + 1, end)}${drawing.cursorIfAt(end)}</sup>`,
+                next: end,
+            }
         },
     }
 
-    function store(core, variable) {
-        const target = core.valueForMemory()
+    function storeInVariable(calculator, variable) {
+        const target = calculator.valueForMemory()
         if (!target.ok) return
-        core.s.vars[variable] = target.value
-        core.s.ans = target.value
-        core.showSingle(target.value, `${target.title}→${variable}`)
+        calculator.state.variables[variable] = target.value
+        calculator.state.answer = target.value
+        calculator.showSingleValue(target.value, `${target.title}→${variable}`)
     }
 
-    function openMode(core, mode) {
-        core.s.returnMode = core.s.mode
-        core.s.mode = mode
+    function openMode(calculator, mode) {
+        calculator.state.returnMode = calculator.state.mode
+        calculator.state.mode = mode
     }
 
     const COMMANDS = {
-        setup: (core) => { core.s.mode = 'setup'; core.s.menuPage = 'main' },
-        optn: (core) => openMode(core, 'optn'),
-        recall: (core) => openMode(core, 'recall'),
-        sto: (core) => {
-            core.s.nextKey = {
-                name: 'sto',
-                handle: (key) => { if (core.variableFor(key)) store(core, core.variableFor(key)) },
+        openSetup: ({ state }) => {
+            state.mode = 'setup'
+            state.menuPage = 'main'
+        },
+        openOptions: (calculator) => openMode(calculator, 'options'),
+        openRecall: (calculator) => openMode(calculator, 'recall'),
+        store: (calculator) => {
+            calculator.state.nextKeyHandler = {
+                name: 'store',
+                handle: (key) => {
+                    const variable = calculator.variableForKey(key)
+                    if (variable) storeInVariable(calculator, variable)
+                },
             }
         },
-        dms: (core) => {
-            const { s } = core
-            if (s.mode === 'input') core.insert('°')
-            else if (!s.result.pair) s.view = s.view === 'dms' ? 'auto' : 'dms'
+        degreesMinutesSeconds: (calculator) => {
+            const { state } = calculator
+            if (state.mode === 'input') calculator.insertToken('°')
+            else if (!state.result.pair) state.view = state.view === 'degreesMinutesSeconds' ? 'auto' : 'degreesMinutesSeconds'
         },
-        fact: (core) => {
-            const { s } = core
-            if (s.mode !== 'result' || s.result.pair) return
-            const v = s.result.value
-            if (!Number.isInteger(v) || v < 1 || v >= 1e10) core.showError()
-            else s.view = 'fact'
+        primeFactors: (calculator) => {
+            const { state } = calculator
+            if (state.mode !== 'result' || state.result.pair) return
+            const { value } = state.result
+            if (!Number.isInteger(value) || value < 1 || value >= 1e10) calculator.showError()
+            else state.view = 'primeFactors'
         },
-        eng: (core, action) => {
-            const { s } = core
-            if (s.mode !== 'result' || s.result.pair) return
-            const step = action === 'eng' ? 1 : -1
-            if (s.view !== 'eng') {
-                s.view = 'eng'
-                s.engShift = step > 0 ? 0 : -1
+        engineering: (calculator, action) => {
+            const { state } = calculator
+            if (state.mode !== 'result' || state.result.pair) return
+            const step = action === 'engineering' ? 1 : -1
+            if (state.view !== 'engineering') {
+                state.view = 'engineering'
+                state.engineeringStep = step > 0 ? 0 : -1
             } else {
-                s.engShift += step
+                state.engineeringStep += step
             }
         },
     }
-    COMMANDS.engLeft = COMMANDS.eng
+    COMMANDS.engineeringBack = COMMANDS.engineering
 
-    const digitOf = (action) => (/^ins:[0-9]$/.test(action) ? Number(action.slice(4)) : null)
+    const digitPressed = (action) => (/^type:[0-9]$/.test(action) ? Number(action.replace('type:', '')) : null)
 
-    function setupKey(action, key, core) {
-        const { s } = core
-        if (action === 'ac' || action === 'setup') { s.mode = 'input'; return }
-        if (action === 'left' || action === 'del') {
-            if (s.menuPage === 'main') s.mode = 'input'
-            else s.menuPage = s.menuPage === 'fix' || s.menuPage === 'sci' ? 'format' : 'main'
+    function handleSetupKey(action, key, calculator) {
+        const { state } = calculator
+        if (action === 'allClear' || action === 'openSetup') { state.mode = 'input'; return }
+        if (action === 'cursorLeft' || action === 'delete') {
+            if (state.menuPage === 'main') state.mode = 'input'
+            else state.menuPage = ['fixedDecimals', 'significantDigits'].includes(state.menuPage) ? 'numberFormat' : 'main'
             return
         }
-        const digit = digitOf(action)
+        const digit = digitPressed(action)
         if (digit === null) return
-        const choose = (change) => { change(s.settings); s.menuPage = 'main'; s.mode = 'input' }   // picking one closes SETUP
-        const yesNo = digit === 1 || digit === 2
-        switch (s.menuPage) {
+
+        // Picking an option closes SETUP
+        const choose = (change) => {
+            change(state.settings)
+            state.menuPage = 'main'
+            state.mode = 'input'
+        }
+        const isOneOrTwo = digit === 1 || digit === 2
+        switch (state.menuPage) {
             case 'main':
-                s.menuPage = [null, 'angle', 'format', 'fraction', 'output', 'separator'][digit] || 'main'
+                state.menuPage = [null, 'angleUnit', 'numberFormat', 'fractionStyle', 'resultFormat', 'digitSeparator'][digit] || 'main'
                 break
-            case 'angle':
-                if (digit >= 1 && digit <= 3) choose((set) => { set.angle = ['deg', 'rad', 'gra'][digit - 1] })
+            case 'angleUnit':
+                if (digit >= 1 && digit <= 3) choose((settings) => { settings.angleUnit = ['degrees', 'radians', 'gradians'][digit - 1] })
                 break
-            case 'format':
-                if (yesNo) choose((set) => { set.format = { type: 'norm', n: digit } })
-                else if (digit === 3) s.menuPage = 'fix'
-                else if (digit === 4) s.menuPage = 'sci'
+            case 'numberFormat':
+                if (isOneOrTwo) choose((settings) => { settings.numberFormat = { style: `normal${digit}`, digits: 0 } })
+                else if (digit === 3) state.menuPage = 'fixedDecimals'
+                else if (digit === 4) state.menuPage = 'significantDigits'
                 break
-            case 'fix':
-            case 'sci':
-                choose((set) => { set.format = { type: s.menuPage, n: digit } })
+            case 'fixedDecimals':
+                choose((settings) => { settings.numberFormat = { style: 'fixed', digits: digit } })
                 break
-            case 'fraction':
-                if (yesNo) choose((set) => { set.mixed = digit === 1 })
+            case 'significantDigits':
+                choose((settings) => { settings.numberFormat = { style: 'scientific', digits: digit } })
                 break
-            case 'output':
-                if (yesNo) choose((set) => { set.output = digit === 1 ? 'fraction' : 'decimal' })
+            case 'fractionStyle':
+                if (isOneOrTwo) choose((settings) => { settings.mixedFractions = digit === 1 })
                 break
-            case 'separator':
-                if (yesNo) choose((set) => { set.separator = digit === 1 })
+            case 'resultFormat':
+                if (isOneOrTwo) choose((settings) => { settings.resultFormat = digit === 1 ? 'fraction' : 'decimal' })
+                break
+            case 'digitSeparator':
+                if (isOneOrTwo) choose((settings) => { settings.digitSeparator = digit === 1 })
                 break
         }
     }
 
-    function setupMenu(core) {
-        const set = core.s.settings
-        const format = set.format.type === 'norm' ? `Norm ${set.format.n}` : `${set.format.type === 'fix' ? 'Fix' : 'Sci'} ${set.format.n}`
-        switch (core.s.menuPage) {
-            case 'angle': return { title: 'Angle Unit', lines: ['1:Degree', '2:Radian', '3:Gradian'] }
-            case 'format': return { title: 'Number Format', lines: ['1:Norm 1  (0.01 > x)', '2:Norm 2  (1E-9 > x)', '3:Fix', '4:Sci'] }
-            case 'fix': return { title: 'Fix', lines: ['Decimal places?', '[0] ~ [9]'] }
-            case 'sci': return { title: 'Sci', lines: ['Significant digits?', '[1] ~ [9], [0] = 10'] }
-            case 'fraction': return { title: 'Fraction Result', lines: ['1:ab/c  (mixed)', '2:d/c  (improper)'] }
-            case 'output': return { title: 'Results', lines: ['1:Fraction when exact', '2:Decimal'] }
-            case 'separator': return { title: 'Digit Separator', lines: ['1:On', '2:Off'] }
+    function numberFormatName({ style, digits }) {
+        if (style === 'fixed') return `Fix ${digits}`
+        if (style === 'scientific') return `Sci ${digits}`
+        return style === 'normal1' ? 'Norm 1' : 'Norm 2'
+    }
+
+    function setupMenu({ state }) {
+        const { settings } = state
+        switch (state.menuPage) {
+            case 'angleUnit': return { title: 'Angle Unit', lines: ['1:Degree', '2:Radian', '3:Gradian'] }
+            case 'numberFormat': return { title: 'Number Format', lines: ['1:Norm 1  (0.01 > x)', '2:Norm 2  (1E-9 > x)', '3:Fix', '4:Sci'] }
+            case 'fixedDecimals': return { title: 'Fix', lines: ['Decimal places?', '[0] ~ [9]'] }
+            case 'significantDigits': return { title: 'Sci', lines: ['Significant digits?', '[1] ~ [9], [0] = 10'] }
+            case 'fractionStyle': return { title: 'Fraction Result', lines: ['1:ab/c  (mixed)', '2:d/c  (improper)'] }
+            case 'resultFormat': return { title: 'Results', lines: ['1:Fraction when exact', '2:Decimal'] }
+            case 'digitSeparator': return { title: 'Digit Separator', lines: ['1:On', '2:Off'] }
         }
         return {
             title: 'SETUP',
             lines: [
-                `1:Angle Unit  ${ANGLE_NAMES[set.angle]}`,
-                `2:Number Format  ${format}`,
-                `3:Fraction  ${set.mixed ? 'ab/c' : 'd/c'}`,
-                `4:Results  ${set.output === 'fraction' ? 'Fraction' : 'Decimal'}`,
-                `5:Separator  ${set.separator ? 'On' : 'Off'}`,
+                `1:Angle Unit  ${ANGLE_UNIT_NAMES[settings.angleUnit]}`,
+                `2:Number Format  ${numberFormatName(settings.numberFormat)}`,
+                `3:Fraction  ${settings.mixedFractions ? 'ab/c' : 'd/c'}`,
+                `4:Results  ${settings.resultFormat === 'fraction' ? 'Fraction' : 'Decimal'}`,
+                `5:Separator  ${settings.digitSeparator ? 'On' : 'Off'}`,
             ],
         }
     }
 
     const MODES = {
-        setup: { key: setupKey, menu: setupMenu },
-        optn: {
-            key(action, key, core) {
-                const { s } = core
-                if (action === 'ac' || action === 'optn' || action === 'left') { s.mode = s.returnMode; return }
-                const digit = digitOf(action)
-                if (digit >= 1 && digit <= OPTN_ITEMS.length) {
-                    s.mode = s.returnMode
-                    core.insert(OPTN_ITEMS[digit - 1])
+        setup: { handleKey: handleSetupKey, menu: setupMenu },
+        options: {
+            handleKey(action, key, calculator) {
+                const { state } = calculator
+                if (['allClear', 'openOptions', 'cursorLeft'].includes(action)) { state.mode = state.returnMode; return }
+                const digit = digitPressed(action)
+                if (digit >= 1 && digit <= HYPERBOLIC_FUNCTIONS.length) {
+                    state.mode = state.returnMode
+                    calculator.insertToken(HYPERBOLIC_FUNCTIONS[digit - 1])
                 }
             },
             menu: () => ({ title: 'Hyperbolic', lines: ['1:sinh  2:cosh  3:tanh', '4:sinh⁻¹  5:cosh⁻¹', '6:tanh⁻¹'] }),
         },
         recall: {
-            key(action, key, core) {
-                const { s } = core
-                const variable = core.variableFor(key)
+            handleKey(action, key, calculator) {
+                const { state } = calculator
+                const variable = calculator.variableForKey(key)
                 if (variable) {
-                    s.mode = s.returnMode
-                    core.insert(variable)
-                } else if (action === 'ac' || action === 'recall') {
-                    s.mode = s.returnMode
+                    state.mode = state.returnMode
+                    calculator.insertToken(variable)
+                } else if (action === 'allClear' || action === 'openRecall') {
+                    state.mode = state.returnMode
                 }
             },
-            menu(core) {
-                const settings = { ...core.s.settings, separator: false }
+            menu(calculator) {
+                const plainSettings = { ...calculator.state.settings, digitSeparator: false }
                 const rows = [VARIABLES.slice(0, 3), VARIABLES.slice(3, 6), VARIABLES.slice(6)]
-                const show = (v) => `${v}=${partsToText(core.numberParts(core.s.vars[v], settings))}`
-                return { title: 'RECALL', lines: rows.map((row) => row.map(show).join('  ')) }
+                const describe = (name) =>
+                    `${name}=${partsToText(calculator.numberToParts(calculator.state.variables[name], plainSettings))}`
+                return { title: 'RECALL', lines: rows.map((row) => row.map(describe).join('  ')) }
             },
         },
     }
 
-    const scientific = Basic.extend({
+    const ScientificCalculator = BasicCalculator.extend({
         tokens: [
-            ['exp', ['exp'], '×10^'],
-            ['op', ['nPr'], 'P'],
-            ['op', ['nCr'], 'C'],
-            ['post', ['²', '³', '⁻¹', '!']],
-            ['dms', ['°']],
-            ['pow', ['^(', 'ˣ√(']],
-            ['func', [...Object.keys(FUNCTIONS), 'Pol(', 'Rec(']],
+            ['timesTenPower', ['timesTenPower'], '×10^'],
+            ['operator', ['nPr'], 'P'],
+            ['operator', ['nCr'], 'C'],
+            ['postfix', ['²', '³', '⁻¹', '!']],
+            ['degreeMark', ['°']],
+            ['power', ['^(', 'ˣ√(']],
+            ['function', [...Object.keys(FUNCTIONS), 'Pol(', 'Rec(']],
             ['comma', [',']],
-            ['const', ['π', 'e', 'Ran#']],
-            ['var', VARIABLES],
+            ['constant', ['π', 'e', 'Ran#']],
+            ['variable', VARIABLES],
         ],
         keys: {
-            menu: { normal: 'setup', shift: 'setup' },
-            optn: { normal: 'optn' },
-            cube: { normal: 'ins:³' },
-            abs: { normal: 'ins:Abs(' },
-            logab: { normal: 'ins:logₐ(' },
-            sqrt: { normal: 'ins:√(', shift: 'ins:∛(' },
-            square: { normal: 'ins:²' },
-            pow: { normal: 'ins:^(', shift: 'ins:ˣ√(' },
-            log: { normal: 'ins:log(', shift: 'ins:10^(' },
-            ln: { normal: 'ins:ln(', shift: 'ins:e^(' },
-            neg: { alpha: 'ins:A' },
-            dms: { normal: 'dms', shift: 'fact', alpha: 'ins:B' },
-            inverse: { normal: 'ins:⁻¹', shift: 'ins:!', alpha: 'ins:C' },
-            sin: { normal: 'ins:sin(', shift: 'ins:sin⁻¹(', alpha: 'ins:D' },
-            cos: { normal: 'ins:cos(', shift: 'ins:cos⁻¹(', alpha: 'ins:E' },
-            tan: { normal: 'ins:tan(', shift: 'ins:tan⁻¹(', alpha: 'ins:F' },
-            sto: { normal: 'sto', shift: 'recall' },
-            eng: { normal: 'eng', shift: 'engLeft' },
-            rparen: { shift: 'ins:,', alpha: 'ins:x' },
-            sd: { alpha: 'ins:y' },
-            mplus: { alpha: 'ins:M' },
-            mul: { shift: 'ins:nPr' },
-            div: { shift: 'ins:nCr' },
-            add: { shift: 'ins:Pol(' },
-            sub: { shift: 'ins:Rec(' },
-            0: { shift: 'ins:Rnd(' },
-            dot: { shift: 'ins:Ran#', alpha: 'ins:RanInt#(' },
-            exp: { normal: 'ins:exp', shift: 'ins:π', alpha: 'ins:e' },
+            menu: { normal: 'openSetup', shift: 'openSetup' },
+            options: { normal: 'openOptions' },
+            cube: { normal: 'type:³' },
+            absolute: { normal: 'type:Abs(' },
+            logBase: { normal: 'type:logₐ(' },
+            squareRoot: { normal: 'type:√(', shift: 'type:∛(' },
+            square: { normal: 'type:²' },
+            power: { normal: 'type:^(', shift: 'type:ˣ√(' },
+            log: { normal: 'type:log(', shift: 'type:10^(' },
+            naturalLog: { normal: 'type:ln(', shift: 'type:e^(' },
+            negative: { alpha: 'type:A' },
+            degreesMinutesSeconds: { normal: 'degreesMinutesSeconds', shift: 'primeFactors', alpha: 'type:B' },
+            reciprocal: { normal: 'type:⁻¹', shift: 'type:!', alpha: 'type:C' },
+            sine: { normal: 'type:sin(', shift: 'type:sin⁻¹(', alpha: 'type:D' },
+            cosine: { normal: 'type:cos(', shift: 'type:cos⁻¹(', alpha: 'type:E' },
+            tangent: { normal: 'type:tan(', shift: 'type:tan⁻¹(', alpha: 'type:F' },
+            store: { normal: 'store', shift: 'openRecall' },
+            engineering: { normal: 'engineering', shift: 'engineeringBack' },
+            closeBracket: { shift: 'type:,', alpha: 'type:x' },
+            fractionDecimal: { alpha: 'type:y' },
+            memoryPlus: { alpha: 'type:M' },
+            multiply: { shift: 'type:nPr' },
+            divide: { shift: 'type:nCr' },
+            add: { shift: 'type:Pol(' },
+            subtract: { shift: 'type:Rec(' },
+            0: { shift: 'type:Rnd(' },
+            decimalPoint: { shift: 'type:Ran#', alpha: 'type:RanInt#(' },
+            timesTenPower: { normal: 'type:timesTenPower', shift: 'type:π', alpha: 'type:e' },
         },
         keyboard: {
-            '^': ['pow'], '!': ['shift', 'inverse'], s: ['sin'], c: ['cos'], t: ['tan'],
-            l: ['log'], n: ['ln'], r: ['sqrt'], p: ['shift', 'exp'], e: ['alpha', 'exp'],
+            '^': ['power'], '!': ['shift', 'reciprocal'], s: ['sine'], c: ['cosine'], t: ['tangent'],
+            l: ['log'], n: ['naturalLog'], r: ['squareRoot'], p: ['shift', 'timesTenPower'], e: ['alpha', 'timesTenPower'],
         },
         variables: VARIABLES,
-        binary: {
-            nPr: (n, r, pos) => arrangements(n, r, 'nPr', pos),
-            nCr: (n, r, pos) => arrangements(n, r, 'nCr', pos),
+        binaryOperators: {
+            nPr: (n, r, position) => arrangements(n, r, 'nPr', position),
+            nCr: (n, r, position) => arrangements(n, r, 'nCr', position),
         },
         powers: {
-            '^(': (base, e, pos) => power(base, e, pos),
-            'ˣ√(': (n, x, pos) => nthRoot(n, x, pos),
+            '^(': (base, exponent, position) => power(base, exponent, position),
+            'ˣ√(': (index, radicand, position) => nthRoot(index, radicand, position),
         },
-        postfix: {
-            '²': (v) => v * v,
-            '³': (v) => v * v * v,
-            '⁻¹': (v, pos) => (v === 0 ? mathError(pos) : 1 / v),
-            '!': (v, pos) => factorial(v, pos),
+        postfixOperators: {
+            '²': (value) => value * value,
+            '³': (value) => value * value * value,
+            '⁻¹': (value, position) => (value === 0 ? throwMathError(position) : 1 / value),
+            '!': (value, position) => factorial(value, position),
         },
         constants: {
             'π': () => Math.PI,
             e: () => Math.E,
-            'Ran#': (ctx) => Math.floor(ctx.random() * 1000) / 1000,
+            'Ran#': (context) => Math.floor(context.random() * 1000) / 1000,
         },
         functions: FUNCTIONS,
-        afterNumber,
-        whole,
+        afterNumber: readDegreesMinutesSeconds,
+        wholeExpression: readPolarOrRectangular,
         renderers: RENDERERS,
-        settings: { angle: 'deg' },
+        settings: { angleUnit: 'degrees' },
         readSettings(saved, settings) {
-            if (ANGLE_NAMES[saved.angle]) settings.angle = saved.angle
+            if (ANGLE_UNIT_NAMES[saved.angleUnit]) settings.angleUnit = saved.angleUnit
         },
-        env: (settings) => ({ angle: settings.angle }),
+        environment: (settings) => ({ angleUnit: settings.angleUnit }),
         commands: COMMANDS,
         modes: MODES,
         views: {
-            dms: (v) => [txt(toDMS(v))],
-            eng: (v, core) => engParts(v, core.s.engShift, core.s.settings),
-            fact: (v) => factParts(v),
+            degreesMinutesSeconds: (value) => [textPart(toDegreesMinutesSeconds(value))],
+            engineering: (value, calculator) => engineeringParts(value, calculator.state.engineeringStep, calculator.state.settings),
+            primeFactors: (value) => primeFactorParts(value),
         },
         // DMS in, DMS out
-        startView: (tokens, result) => (tokens.includes('°') && !result.pair ? 'dms' : null),
-        indicators: (core) => ({
-            sto: Boolean(core.s.nextKey && core.s.nextKey.name === 'sto'),
-            rcl: core.s.mode === 'recall',
-            angle: { deg: 'D', rad: 'R', gra: 'G' }[core.s.settings.angle],
+        viewForNewAnswer: (tokens, result) => (tokens.includes('°') && !result.pair ? 'degreesMinutesSeconds' : null),
+        indicators: ({ state }) => ({
+            storing: Boolean(state.nextKeyHandler && state.nextKeyHandler.name === 'store'),
+            recalling: state.mode === 'recall',
+            angleUnit: ANGLE_UNIT_LETTERS[state.settings.angleUnit],
         }),
     })
 
-    const api = { ...scientific, CalcError, toDMS, primeFactors }
+    const api = { ...ScientificCalculator, CalculatorError, toDegreesMinutesSeconds, primeFactors }
     if (typeof module !== 'undefined' && module.exports) module.exports = api
     else root.ScientificCalculator = api
 })(globalThis)

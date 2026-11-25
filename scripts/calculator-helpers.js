@@ -5,140 +5,156 @@
 (function (root) {
     'use strict'
 
-    const PRECISION = 12        // significant digits
-    const MAX_ABS = 1e100       // anything this big is a Math ERROR
-    const MAX_DEN = 9999        // largest denominator shown as a fraction
+    const SIGNIFICANT_DIGITS = 12
+    const LARGEST_NUMBER = 1e100        // anything this big is a Math ERROR
+    const LARGEST_DENOMINATOR = 9999    // bigger fractions are shown as decimals
 
-    class CalcError extends Error {
-        constructor(kind, pos) {
+    class CalculatorError extends Error {
+        constructor(kind, position) {
             super(kind + ' ERROR')
-            this.kind = kind      // 'Math' or 'Syntax'
-            this.pos = pos        // where the cursor jumps to
+            this.kind = kind              // 'Math' or 'Syntax'
+            this.position = position      // the token the cursor jumps to
         }
     }
 
-    /** Throws a Math ERROR at token `pos`. */
-    function mathError(pos) {
-        throw new CalcError('Math', pos)
+    function throwMathError(position) {
+        throw new CalculatorError('Math', position)
     }
 
     /** Rounds to 12 significant digits, which also hides float noise like 0.1 + 0.2. */
-    function round(n) {
-        if (n === 0) return 0
-        const r = parseFloat(n.toPrecision(PRECISION))
-        return Object.is(r, -0) ? 0 : r
+    function roundToPrecision(number) {
+        if (number === 0) return 0
+        const rounded = parseFloat(number.toPrecision(SIGNIFICANT_DIGITS))
+        return Object.is(rounded, -0) ? 0 : rounded
     }
 
-    const isWhole = (n) => Number.isInteger(round(n))
+    const isWholeNumber = (number) => Number.isInteger(roundToPrecision(number))
 
-    /** Returns v, or throws a Math ERROR if it isn't a number or is too big. */
-    function check(v, pos) {
-        if (!Number.isFinite(v) || Math.abs(v) >= MAX_ABS) mathError(pos)
-        return v
+    /** Returns the value, or throws a Math ERROR if it isn't a number or is too big. */
+    function ensureValid(value, position) {
+        if (!Number.isFinite(value) || Math.abs(value) >= LARGEST_NUMBER) throwMathError(position)
+        return value
     }
 
-    /** Finds a fraction equal to v, or null if there isn't one with a small enough denominator. */
-    function toFraction(v, maxDen = MAX_DEN) {
-        if (!Number.isFinite(v) || Number.isInteger(v)) return null
-        const sign = v < 0 ? -1 : 1
-        const x = Math.abs(v)
-        const target = round(x)
-        let h0 = 0, h1 = 1, k0 = 1, k1 = 0
-        let b = x
+    /** Finds a fraction equal to the value, or null if there isn't one with a small enough denominator. */
+    function toFraction(value, largestDenominator = LARGEST_DENOMINATOR) {
+        if (!Number.isFinite(value) || Number.isInteger(value)) return null
+        const sign = value < 0 ? -1 : 1
+        const size = Math.abs(value)
+        const target = roundToPrecision(size)
+
+        // Continued fractions: each step gives a closer numerator/denominator pair
+        let previousNumerator = 0, numerator = 1
+        let previousDenominator = 1, denominator = 0
+        let remainder = size
         for (let step = 0; step < 40; step++) {
-            const a = Math.floor(b)
-            const h2 = a * h1 + h0
-            const k2 = a * k1 + k0
-            if (k2 > maxDen || h2 >= 1e10) break
-            h0 = h1; h1 = h2; k0 = k1; k1 = k2
-            if (round(h1 / k1) === target) return k1 === 1 ? null : { n: sign * h1, d: k1 }
-            const rest = b - a
-            if (rest < 1e-15) break
-            b = 1 / rest
+            const wholePart = Math.floor(remainder)
+            const nextNumerator = wholePart * numerator + previousNumerator
+            const nextDenominator = wholePart * denominator + previousDenominator
+            if (nextDenominator > largestDenominator || nextNumerator >= 1e10) break
+            previousNumerator = numerator
+            numerator = nextNumerator
+            previousDenominator = denominator
+            denominator = nextDenominator
+            if (roundToPrecision(numerator / denominator) === target) {
+                return denominator === 1 ? null : { numerator: sign * numerator, denominator }
+            }
+            const fractionalPart = remainder - wholePart
+            if (fractionalPart < 1e-15) break
+            remainder = 1 / fractionalPart
         }
         return null
     }
 
-    const trimZeros = (s) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s)
+    const trimTrailingZeros = (text) => (text.includes('.') ? text.replace(/\.?0+$/, '') : text)
 
-    // Writes a number out in full, without an exponent
-    function plain(v) {
-        if (v === 0) return '0'
-        const before = Math.floor(Math.log10(Math.abs(v))) + 1
-        const decimals = Math.max(0, Math.min(20, PRECISION - before))
-        return trimZeros(v.toFixed(decimals))
+    /** Writes a number out in full, without an exponent. */
+    function fullNumberText(value) {
+        if (value === 0) return '0'
+        const digitsBeforePoint = Math.floor(Math.log10(Math.abs(value))) + 1
+        const decimalPlaces = Math.max(0, Math.min(20, SIGNIFICANT_DIGITS - digitsBeforePoint))
+        return trimTrailingZeros(value.toFixed(decimalPlaces))
     }
 
-    function scientific(v, sig, keepZeros) {
-        const [m, e] = v.toExponential(sig - 1).split('e')
-        return { mant: keepZeros ? m : trimZeros(m), exp: Number(e) }
+    function toScientific(value, significantDigits, keepTrailingZeros) {
+        const [mantissa, exponent] = value.toExponential(significantDigits - 1).split('e')
+        return { mantissa: keepTrailingZeros ? mantissa : trimTrailingZeros(mantissa), exponent: Number(exponent) }
     }
 
-    function decimalForm(v, settings) {
-        v = round(v)
-        const f = settings.format
-        const a = Math.abs(v)
-        if (f.type === 'sci') return scientific(v, f.n || 10, true)
-        if (f.type === 'fix') {
-            if (a >= 1e12) return scientific(v, PRECISION, false)
-            return { mant: v.toFixed(f.n), exp: null }
+    /** Splits a number into the mantissa and exponent the current number format calls for. */
+    function formatDecimal(value, settings) {
+        value = roundToPrecision(value)
+        const { style, digits } = settings.numberFormat
+        const size = Math.abs(value)
+        if (style === 'scientific') return toScientific(value, digits || 10, true)
+        if (style === 'fixed') {
+            if (size >= 1e12) return toScientific(value, SIGNIFICANT_DIGITS, false)
+            return { mantissa: value.toFixed(digits), exponent: null }
         }
-        const low = f.n === 1 ? 1e-2 : 1e-9
-        if (v !== 0 && (a < low || a >= 1e12)) return scientific(v, PRECISION, false)
-        return { mant: plain(v), exp: null }
+        const smallestWrittenOut = style === 'normal1' ? 1e-2 : 1e-9
+        if (value !== 0 && (size < smallestWrittenOut || size >= 1e12)) return toScientific(value, SIGNIFICANT_DIGITS, false)
+        return { mantissa: fullNumberText(value), exponent: null }
     }
 
-    function separate(mant, settings) {
-        if (!settings.separator) return mant
-        const [whole, dec] = mant.split('.')
-        const withCommas = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-        return dec === undefined ? withCommas : withCommas + '.' + dec
+    function addDigitSeparators(numberText, settings) {
+        if (!settings.digitSeparator) return numberText
+        const [wholePart, decimalPart] = numberText.split('.')
+        const withCommas = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+        return decimalPart === undefined ? withCommas : withCommas + '.' + decimalPart
     }
 
     // Answers are lists of parts, so they can be shown as plain text (for tests) or HTML
-    const txt = (v) => ({ t: 'txt', v })
-    const sup = (v) => ({ t: 'sup', v: String(v) })
+    const textPart = (text) => ({ type: 'text', text })
+    const superscriptPart = (text) => ({ type: 'superscript', text: String(text) })
+    const lineBreakPart = () => ({ type: 'lineBreak' })
 
-    function numberParts(v, settings) {
-        const { mant, exp } = decimalForm(v, settings)
-        const parts = [txt(separate(mant, settings))]
-        if (exp !== null) parts.push(txt('×10'), sup(exp))
+    function numberToParts(value, settings) {
+        const { mantissa, exponent } = formatDecimal(value, settings)
+        const parts = [textPart(addDigitSeparators(mantissa, settings))]
+        if (exponent !== null) parts.push(textPart('×10'), superscriptPart(exponent))
         return parts
     }
 
-    function fractionParts(v, mixed) {
-        const f = toFraction(v)
-        const sign = f.n < 0 ? [txt('-')] : []
-        const n = Math.abs(f.n)
-        if (mixed && n > f.d) return [...sign, { t: 'frac', w: Math.floor(n / f.d), n: n % f.d, d: f.d }]
-        return [...sign, { t: 'frac', n, d: f.d }]
+    function fractionToParts(value, showMixed) {
+        const fraction = toFraction(value)
+        const sign = fraction.numerator < 0 ? [textPart('-')] : []
+        const numerator = Math.abs(fraction.numerator)
+        const { denominator } = fraction
+        if (showMixed && numerator > denominator) {
+            return [...sign, { type: 'fraction', whole: Math.floor(numerator / denominator), numerator: numerator % denominator, denominator }]
+        }
+        return [...sign, { type: 'fraction', numerator, denominator }]
     }
 
     function partsToText(parts) {
-        return parts.map((p) => {
-            if (p.t === 'txt') return p.v
-            if (p.t === 'sup') return '^' + p.v
-            if (p.t === 'br') return '\n'
-            return p.w !== undefined ? `${p.w}⌟${p.n}⌟${p.d}` : `${p.n}⌟${p.d}`
+        return parts.map((part) => {
+            if (part.type === 'text') return part.text
+            if (part.type === 'superscript') return '^' + part.text
+            if (part.type === 'lineBreak') return '\n'
+            const { whole, numerator, denominator } = part
+            return whole !== undefined ? `${whole}⌟${numerator}⌟${denominator}` : `${numerator}⌟${denominator}`
         }).join('')
     }
 
-    const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+    const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
+    const withMinusSigns = (text) => escapeHtml(text).replace(/-/g, '−')
 
     function partsToHtml(parts) {
-        return parts.map((p) => {
-            if (p.t === 'txt') return escapeHtml(p.v).replace(/-/g, '−')
-            if (p.t === 'sup') return `<sup>${escapeHtml(p.v).replace(/-/g, '−')}</sup>`
-            if (p.t === 'br') return '<br>'
-            const whole = p.w !== undefined ? `<span class="frac-whole">${p.w}</span>` : ''
-            return `${whole}<span class="frac"><span class="frac-n">${p.n}</span><span class="frac-d">${p.d}</span></span>`
+        return parts.map((part) => {
+            if (part.type === 'text') return withMinusSigns(part.text)
+            if (part.type === 'superscript') return `<sup>${withMinusSigns(part.text)}</sup>`
+            if (part.type === 'lineBreak') return '<br>'
+            const whole = part.whole !== undefined ? `<span class="fraction-whole">${part.whole}</span>` : ''
+            return `${whole}<span class="fraction"><span class="fraction-numerator">${part.numerator}</span>` +
+                `<span class="fraction-denominator">${part.denominator}</span></span>`
         }).join('')
     }
 
     const api = {
-        PRECISION, MAX_ABS, MAX_DEN, CalcError, mathError, round, isWhole, check, toFraction,
-        trimZeros, plain, decimalForm, separate, txt, sup, numberParts, fractionParts,
-        partsToText, partsToHtml, escapeHtml,
+        SIGNIFICANT_DIGITS, LARGEST_NUMBER, LARGEST_DENOMINATOR, CalculatorError, throwMathError,
+        roundToPrecision, isWholeNumber, ensureValid, toFraction, trimTrailingZeros, fullNumberText,
+        formatDecimal, addDigitSeparators, textPart, superscriptPart, lineBreakPart, numberToParts,
+        fractionToParts, partsToText, partsToHtml, escapeHtml,
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = api
     else root.CalculatorHelpers = api

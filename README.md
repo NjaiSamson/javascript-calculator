@@ -1,5 +1,7 @@
 # Javascript Calculator
 
+By Njai Samson · **Try it online: [natural-calculator.netlify.app](https://natural-calculator.netlify.app)**
+
 A scientific calculator for the browser, built to look and work like a real handheld one. It has a natural display: you type a whole expression, and fractions, powers and roots are drawn the way they look on paper.
 
 It's written in plain HTML, CSS and JavaScript, with no libraries, images (apart from the browser-tab icon), web fonts or build step. The whole look, from the case and the screen to the keys, is made with CSS.
@@ -10,11 +12,11 @@ It's written in plain HTML, CSS and JavaScript, with no libraries, images (apart
 
 ## Getting started
 
-Open [pages/index.html](pages/index.html) in a browser. That's it: it works offline, straight from the file.
+Use it online at **https://natural-calculator.netlify.app**, or open [pages/index.html](pages/index.html) in a browser. It works offline, straight from the file.
 
 ## Putting it online with Netlify
 
-The project is ready for Netlify as it is. [netlify.toml](netlify.toml) shows the calculator at the site's root address, so the link you share is simply `https://your-site.netlify.app/`. It also:
+The live site is **https://natural-calculator.netlify.app**. [netlify.toml](netlify.toml) shows the calculator at the site's root address, so that's the whole link to share. It also:
 
 - shows [404.html](404.html) for any address that doesn't exist
 - keeps project files that aren't part of the site (`tests/`, `package.json`, `netlify.toml`) from being served
@@ -25,7 +27,7 @@ There's no build step. Either way below, leave the build command empty and the p
 - **From GitHub (recommended):** push the project to a GitHub repository, then in Netlify choose **Add new site → Import an existing project** and pick the repository. Each push updates the site.
 - **Drag and drop:** drop the project folder onto [app.netlify.com/drop](https://app.netlify.com/drop).
 
-To pick a nicer address, rename the site in Netlify under **Site configuration → Change site name**.
+The site's name (`natural-calculator`) is set in Netlify under **Site configuration → Change site name**. If you change it, update the address here and the `canonical` link in [pages/index.html](pages/index.html).
 
 ## Features
 
@@ -156,7 +158,7 @@ package.json                         Test scripts
 
 The three calculator scripts have no DOM code, so they run in the browser (as the globals `CalculatorHelpers`, `BasicCalculator` and `ScientificCalculator`) and in Node (with `require`). They're loaded in that order.
 
-The scientific calculator is the basic one plus an extension: `BasicCalculator.extend({...})` takes extra tokens, keys, maths functions, commands, menus and answer views. The page passes key names to `calc.press(key)`, then draws the result of `calc.getDisplay()`.
+The scientific calculator is the basic one plus an extension: `BasicCalculator.extend({...})` takes extra tokens, keys, maths functions, commands, menus and answer views. The page passes key names to `calculator.press(key)` (for example `press('sine')` or `press('memoryPlus')`), then draws the result of `calculator.getDisplay()`.
 
 ## Tests
 

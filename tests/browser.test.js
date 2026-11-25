@@ -2,160 +2,167 @@
 // Skips if no browser is found. Set CHROME_PATH to use a specific one.
 const { test, describe, before, after } = require('node:test')
 const assert = require('node:assert/strict')
-const { launch, browserPath } = require('./browser-harness.js')
-const { KEYMAP } = require('../scripts/scientific-calculator.js')
+const { launchBrowser, browserPath } = require('./browser-harness.js')
+const { KEY_ACTIONS } = require('../scripts/scientific-calculator.js')
+
+const isLit = (indicator) => `document.querySelector('[data-indicator="${indicator}"]').classList.contains('is-on')`
+const SCREEN_IS_OFF = `document.getElementById('screen').classList.contains('off')`
+const ANGLE_INDICATOR_TEXT = `document.querySelector('[data-indicator="angleUnit"]').textContent`
 
 describe('calculator in a real browser', { skip: !browserPath && 'no Chrome or Edge found' }, () => {
-    let b
-    before(async () => { b = await launch() })
-    after(() => b && b.close())
+    let browser
+    before(async () => { browser = await launchBrowser() })
+    after(() => browser && browser.close())
 
     test('loads with styles and scripts, and no errors', async () => {
-        await b.open()
-        assert.equal(await b.evaluate(`typeof ScientificCalculator`), 'object')
-        assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('.fn-keys')).display`), 'grid', 'stylesheet did not load')
-        assert.deepEqual(await b.screen(), { input: '', output: '', menu: null })
-        assert.deepEqual(b.errors, [])
+        await browser.openPage()
+        assert.equal(await browser.evaluate(`typeof ScientificCalculator`), 'object')
+        const keyGridDisplay = await browser.evaluate(`getComputedStyle(document.querySelector('.function-keys')).display`)
+        assert.equal(keyGridDisplay, 'grid', 'stylesheet did not load')
+        assert.deepEqual(await browser.readScreen(), { expression: '', answer: '', menu: null })
+        assert.deepEqual(browser.pageErrors, [])
     })
 
     test('every key on the page is a calculator key, and every calculator key is on the page', async () => {
-        await b.open()
-        const pageKeys = await b.evaluate(`[...document.querySelectorAll('[data-key]')].map((el) => el.dataset.key)`)
+        await browser.openPage()
+        const pageKeys = await browser.evaluate(`[...document.querySelectorAll('[data-key]')].map((button) => button.dataset.key)`)
         assert.equal(new Set(pageKeys).size, pageKeys.length, 'a key appears twice')
-        assert.deepEqual([...pageKeys].sort(), Object.keys(KEYMAP).sort())
+        assert.deepEqual([...pageKeys].sort(), Object.keys(KEY_ACTIONS).sort())
         assert.equal(pageKeys.length, 50)
     })
 
     test('real mouse clicks', async () => {
-        await b.open()
-        await b.click('1', 'add', '2', 'mul', '3', 'equals')
-        assert.deepEqual(await b.screen(), { input: '1+2×3', output: '7', menu: null })
+        await browser.openPage()
+        await browser.clickKeys('1', 'add', '2', 'multiply', '3', 'equals')
+        assert.deepEqual(await browser.readScreen(), { expression: '1+2×3', answer: '7', menu: null })
     })
 
     test('fractions are drawn stacked', async () => {
-        await b.open()
-        await b.click('1', 'frac', '3', 'add', '1', 'frac', '4', 'equals')
-        const shape = await b.evaluate(`(() => {
-            const fracs = [...document.querySelectorAll('.lcd .frac')]
-            return fracs.map((f) => {
-                const [n, d] = f.children
-                return n.getBoundingClientRect().bottom <= d.getBoundingClientRect().top + 1
-            })
-        })()`)
-        assert.deepEqual(shape, [true, true, true], 'numerators should sit above denominators')
-        assert.equal((await b.screen()).output, '712')
+        await browser.openPage()
+        await browser.clickKeys('1', 'fraction', '3', 'add', '1', 'fraction', '4', 'equals')
+        const numeratorsAboveDenominators = await browser.evaluate(`[...document.querySelectorAll('.screen .fraction')].map((fraction) => {
+            const [numerator, denominator] = fraction.children
+            return numerator.getBoundingClientRect().bottom <= denominator.getBoundingClientRect().top + 1
+        })`)
+        assert.deepEqual(numeratorsAboveDenominators, [true, true, true])
+        assert.equal((await browser.readScreen()).answer, '712')
     })
 
     test('S⇔D switches to a decimal', async () => {
-        await b.open()
-        await b.click('1', 'div', '3', 'equals', 'sd')
-        assert.equal((await b.screen()).output, '0.333333333333')
+        await browser.openPage()
+        await browser.clickKeys('1', 'divide', '3', 'equals', 'fractionDecimal')
+        assert.equal((await browser.readScreen()).answer, '0.333333333333')
     })
 
     test('SHIFT and ALPHA light up their labels and the indicator', async () => {
-        await b.open()
-        await b.click('shift')
-        const on = await b.evaluate(`({
-            indicator: document.querySelector('[data-ind="shift"]').classList.contains('on'),
-            glowing: document.getElementById('calc').classList.contains('shift-on'),
+        await browser.openPage()
+        await browser.clickKeys('shift')
+        const shiftState = await browser.evaluate(`({
+            indicatorLit: ${isLit('shift')},
+            labelsGlowing: document.getElementById('calculator').classList.contains('shift-on'),
         })`)
-        assert.deepEqual(on, { indicator: true, glowing: true })
-        await b.click('sin', '1', 'equals')
-        assert.equal((await b.screen()).output, '90')
-        await b.click('alpha')
-        assert.equal(await b.evaluate(`document.querySelector('[data-ind="alpha"]').classList.contains('on')`), true)
+        assert.deepEqual(shiftState, { indicatorLit: true, labelsGlowing: true })
+        await browser.clickKeys('sine', '1', 'equals')
+        assert.equal((await browser.readScreen()).answer, '90')
+        await browser.clickKeys('alpha')
+        assert.equal(await browser.evaluate(isLit('alpha')), true)
     })
 
     test('errors show a message and AC clears it', async () => {
-        await b.open()
-        await b.click('5', 'div', '0', 'equals')
-        assert.match((await b.screen()).menu, /^Math ERROR/)
-        await b.click('ac')
-        assert.deepEqual(await b.screen(), { input: '', output: '', menu: null })
+        await browser.openPage()
+        await browser.clickKeys('5', 'divide', '0', 'equals')
+        assert.match((await browser.readScreen()).menu, /^Math ERROR/)
+        await browser.clickKeys('allClear')
+        assert.deepEqual(await browser.readScreen(), { expression: '', answer: '', menu: null })
     })
 
     test('SETUP menu changes the angle unit', async () => {
-        await b.open()
-        await b.click('shift', 'menu')
-        assert.match((await b.screen()).menu, /^SETUP1:Angle UnitDeg/)
-        await b.click('1', '2')
-        assert.equal(await b.evaluate(`document.querySelector('[data-ind="angle"]').textContent`), 'R')
+        await browser.openPage()
+        await browser.clickKeys('shift', 'menu')
+        assert.match((await browser.readScreen()).menu, /^SETUP1:Angle UnitDeg/)
+        await browser.clickKeys('1', '2')
+        assert.equal(await browser.evaluate(ANGLE_INDICATOR_TEXT), 'R')
     })
 
     test('OFF blanks the screen and ON brings it back', async () => {
-        await b.open()
-        await b.click('shift', 'ac')
-        assert.equal(await b.evaluate(`document.getElementById('lcd').classList.contains('off')`), true)
-        await b.click('7')
-        await b.click('on')
-        assert.equal(await b.evaluate(`document.getElementById('lcd').classList.contains('off')`), false)
-        assert.equal((await b.screen()).input, '')
+        await browser.openPage()
+        await browser.clickKeys('shift', 'allClear')
+        assert.equal(await browser.evaluate(SCREEN_IS_OFF), true)
+        await browser.clickKeys('7')
+        await browser.clickKeys('on')
+        assert.equal(await browser.evaluate(SCREEN_IS_OFF), false)
+        assert.equal((await browser.readScreen()).expression, '')
     })
 
     test('keyboard input', async () => {
-        await b.open()
-        await b.type([...'12*-3', 'Enter'])
-        assert.deepEqual(await b.screen(), { input: '12×−3', output: '−36', menu: null })
-        await b.type(['Escape', ...'2^10', 'Enter'])
-        assert.equal((await b.screen()).output, '1,024')
-        await b.type(['Escape', ...'24s30', 'Enter'])
-        assert.equal((await b.screen()).output, '12')
-        await b.type(['Escape', ...'5!', 'Enter'])
-        assert.equal((await b.screen()).output, '120')
-        await b.type(['Escape', ...'123', 'ArrowLeft', 'ArrowLeft', 'Backspace', 'Enter'])
-        assert.equal((await b.screen()).output, '23')
+        await browser.openPage()
+        await browser.typeKeys([...'12*-3', 'Enter'])
+        assert.deepEqual(await browser.readScreen(), { expression: '12×−3', answer: '−36', menu: null })
+        await browser.typeKeys(['Escape', ...'2^10', 'Enter'])
+        assert.equal((await browser.readScreen()).answer, '1,024')
+        await browser.typeKeys(['Escape', ...'24s30', 'Enter'])
+        assert.equal((await browser.readScreen()).answer, '12')
+        await browser.typeKeys(['Escape', ...'5!', 'Enter'])
+        assert.equal((await browser.readScreen()).answer, '120')
+        await browser.typeKeys(['Escape', ...'123', 'ArrowLeft', 'ArrowLeft', 'Backspace', 'Enter'])
+        assert.equal((await browser.readScreen()).answer, '23')
     })
 
     test('Enter on a focused key calculates instead of pressing that key again', async () => {
-        await b.open()
-        await b.click('7')
-        await b.type(['+', '1', 'Enter'])
-        assert.deepEqual(await b.screen(), { input: '7+1', output: '8', menu: null })
+        await browser.openPage()
+        await browser.clickKeys('7')
+        await browser.typeKeys(['+', '1', 'Enter'])
+        assert.deepEqual(await browser.readScreen(), { expression: '7+1', answer: '8', menu: null })
     })
 
     test('Ctrl shortcuts are left to the browser', async () => {
-        await b.open()
-        await b.type(['5'])
-        await b.type(['-', '1', 's'], 2)
-        assert.equal((await b.screen()).input, '5')
+        const CTRL = 2
+        await browser.openPage()
+        await browser.typeKeys(['5'])
+        await browser.typeKeys(['-', '1', 's'], CTRL)
+        assert.equal((await browser.readScreen()).expression, '5')
     })
 
     test('keyboard presses light up the matching key', async () => {
-        await b.open()
-        await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '8', text: '8' })
-        assert.equal(await b.evaluate(`document.querySelector('[data-key="8"]').classList.contains('is-pressed')`), true)
-        await b.evaluate(`new Promise((r) => setTimeout(r, 200))`)
-        assert.equal(await b.evaluate(`document.querySelector('[data-key="8"]').classList.contains('is-pressed')`), false)
+        const isPressed = `document.querySelector('[data-key="8"]').classList.contains('is-pressed')`
+        await browser.openPage()
+        await browser.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: '8', text: '8' })
+        assert.equal(await browser.evaluate(isPressed), true)
+        await browser.evaluate(`new Promise((resolve) => setTimeout(resolve, 200))`)
+        assert.equal(await browser.evaluate(isPressed), false)
     })
 
     test('memory and settings survive a reload', async () => {
-        await b.open()
-        await b.click('9', 'equals', 'sto', 'neg', 'shift', 'menu', '1', '2')
-        await b.open(400, 860, { clearStorage: false })
-        assert.equal(await b.evaluate(`document.querySelector('[data-ind="angle"]').textContent`), 'R')
-        await b.click('alpha', 'neg', 'equals')
-        assert.equal((await b.screen()).output, '9')
+        await browser.openPage()
+        await browser.clickKeys('9', 'equals', 'store', 'negative', 'shift', 'menu', '1', '2')
+        await browser.openPage(400, 860, { clearStorage: false })
+        assert.equal(await browser.evaluate(ANGLE_INDICATOR_TEXT), 'R')
+        await browser.clickKeys('alpha', 'negative', 'equals')
+        assert.equal((await browser.readScreen()).answer, '9')
     })
 
     test('works when storage is blocked', async () => {
-        await b.open()
-        await b.evaluate(`Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked') } }); true`)
-        await b.click('2', 'add', '2', 'equals')
-        assert.equal((await b.screen()).output, '4')
+        await browser.openPage()
+        await browser.evaluate(`Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked') } }); true`)
+        await browser.clickKeys('2', 'add', '2', 'equals')
+        assert.equal((await browser.readScreen()).answer, '4')
     })
 
     test('long expressions scroll to keep the cursor in view', async () => {
-        await b.open(320, 568, { mobile: true })
-        await b.type([...'123456789+123456789+123456789+123456789+123456789'])
-        const view = await b.evaluate(`(() => {
-            const el = document.getElementById('lcd-input')
-            const box = el.getBoundingClientRect()
-            const c = el.querySelector('.cursor').getBoundingClientRect()
-            return { overflowing: el.scrollWidth > el.clientWidth, cursorVisible: c.left >= box.left && c.right <= box.right + 1 }
+        await browser.openPage(320, 568, { mobile: true })
+        await browser.typeKeys([...'123456789+123456789+123456789+123456789+123456789'])
+        const scrolling = await browser.evaluate(`(() => {
+            const expression = document.getElementById('screen-expression')
+            const visibleArea = expression.getBoundingClientRect()
+            const cursor = expression.querySelector('.cursor').getBoundingClientRect()
+            return {
+                overflowing: expression.scrollWidth > expression.clientWidth,
+                cursorVisible: cursor.left >= visibleArea.left && cursor.right <= visibleArea.right + 1,
+            }
         })()`)
-        assert.deepEqual(view, { overflowing: true, cursorVisible: true })
-        await b.type(['ArrowRight'])                       // wraps to the start
-        assert.equal(await b.evaluate(`document.getElementById('lcd-input').scrollLeft`), 0)
+        assert.deepEqual(scrolling, { overflowing: true, cursorVisible: true })
+        await browser.typeKeys(['ArrowRight'])                       // wraps to the start
+        assert.equal(await browser.evaluate(`document.getElementById('screen-expression').scrollLeft`), 0)
     })
 
     // Every key is at least 24×24 px (the WCAG 2.2 minimum target size); number keys at least 32 px
@@ -170,82 +177,96 @@ describe('calculator in a real browser', { skip: !browserPath && 'no Chrome or E
         ['smallest sideways', 568, 320],
     ]) {
         test(`layout fits on a ${name} (${width}×${height})`, async () => {
-            await b.open(width, height, { mobile: width < 1000 })
-            const layout = await b.evaluate(`(() => {
-                const doc = document.documentElement
-                const keys = [...document.querySelectorAll('[data-key]')].map((k) => k.getBoundingClientRect())
-                const calc = document.getElementById('calc').getBoundingClientRect()
+            await browser.openPage(width, height, { mobile: width < 1000 })
+            const layout = await browser.evaluate(`(() => {
+                const page = document.documentElement
+                const buttons = [...document.querySelectorAll('[data-key]')]
+                const keyBoxes = buttons.map((button) => button.getBoundingClientRect())
+                const caseBox = document.getElementById('calculator').getBoundingClientRect()
+                const shortestSide = (box) => Math.min(box.width, box.height)
+                const numberKeyBoxes = [...document.querySelectorAll('.key.number, .key.yellow')].map((key) => key.getBoundingClientRect())
+                const smallestIndex = keyBoxes.map(shortestSide).indexOf(Math.min(...keyBoxes.map(shortestSide)))
                 return {
-                    horizontalScroll: doc.scrollWidth > innerWidth,
-                    verticalScroll: doc.scrollHeight > innerHeight,
-                    keysOnScreen: keys.every((r) => r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight),
-                    keysInsideCase: keys.every((r) => r.left >= calc.left && r.right <= calc.right && r.top >= calc.top && r.bottom <= calc.bottom),
-                    smallestNumberKey: Math.round(Math.min(...[...document.querySelectorAll('.key.num, .key.yellow')].map((k) => Math.min(k.getBoundingClientRect().width, k.getBoundingClientRect().height)))),
-                    smallestKey: Math.round(Math.min(...keys.map((r) => Math.min(r.width, r.height)))),
-                    smallestIs: [...document.querySelectorAll('[data-key]')].map((k) => [k.dataset.key, Math.min(k.getBoundingClientRect().width, k.getBoundingClientRect().height)]).sort((x, y) => x[1] - y[1])[0][0],
+                    horizontalScroll: page.scrollWidth > innerWidth,
+                    verticalScroll: page.scrollHeight > innerHeight,
+                    keysOnScreen: keyBoxes.every((box) => box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight),
+                    keysInsideCase: keyBoxes.every((box) => box.left >= caseBox.left && box.right <= caseBox.right && box.top >= caseBox.top && box.bottom <= caseBox.bottom),
+                    smallestNumberKey: Math.round(Math.min(...numberKeyBoxes.map(shortestSide))),
+                    smallestKey: Math.round(shortestSide(keyBoxes[smallestIndex])),
+                    smallestKeyName: buttons[smallestIndex].dataset.key,
                 }
             })()`)
-            const info = JSON.stringify(layout)
-            assert.equal(layout.horizontalScroll, false, `page scrolls sideways: ${info}`)
-            assert.equal(layout.verticalScroll, false, `page scrolls up and down: ${info}`)
-            assert.equal(layout.keysOnScreen, true, `some keys are off screen: ${info}`)
-            assert.equal(layout.keysInsideCase, true, `some keys stick out of the case: ${info}`)
-            assert.ok(layout.smallestKey >= 24, `keys too small to tap: ${info}`)
-            assert.ok(layout.smallestNumberKey >= 32, `number keys too small: ${info}`)
+            const details = JSON.stringify(layout)
+            assert.equal(layout.horizontalScroll, false, `page scrolls sideways: ${details}`)
+            assert.equal(layout.verticalScroll, false, `page scrolls up and down: ${details}`)
+            assert.equal(layout.keysOnScreen, true, `some keys are off screen: ${details}`)
+            assert.equal(layout.keysInsideCase, true, `some keys stick out of the case: ${details}`)
+            assert.ok(layout.smallestKey >= 24, `keys too small to tap: ${details}`)
+            assert.ok(layout.smallestNumberKey >= 32, `number keys too small: ${details}`)
         })
     }
 
     test('arrow pad wedges never overlap', async () => {
-        await b.open(390, 844, { mobile: true })
-        const hits = await b.evaluate(`(() => {
-            const pad = document.querySelector('.dpad').getBoundingClientRect()
-            const at = (fx, fy) => {
-                const el = document.elementFromPoint(pad.left + pad.width * fx, pad.top + pad.height * fy)
-                return el && el.closest('.pad') ? el.closest('.pad').dataset.key : 'none'
+        await browser.openPage(390, 844, { mobile: true })
+        const keyAtPoint = await browser.evaluate(`(() => {
+            const pad = document.querySelector('.arrow-pad').getBoundingClientRect()
+            const keyAt = (across, down) => {
+                const element = document.elementFromPoint(pad.left + pad.width * across, pad.top + pad.height * down)
+                const arrow = element && element.closest('.arrow')
+                return arrow ? arrow.dataset.key : 'none'
             }
             return {
-                up: at(0.5, 0.15), down: at(0.5, 0.85), left: at(0.15, 0.5), right: at(0.85, 0.5),
-                centre: at(0.5, 0.5),
-                grooves: [at(0.3, 0.3), at(0.7, 0.3), at(0.3, 0.7), at(0.7, 0.7)],
+                up: keyAt(0.5, 0.15), down: keyAt(0.5, 0.85), left: keyAt(0.15, 0.5), right: keyAt(0.85, 0.5),
+                centre: keyAt(0.5, 0.5),
+                grooves: [keyAt(0.3, 0.3), keyAt(0.7, 0.3), keyAt(0.3, 0.7), keyAt(0.7, 0.7)],
             }
         })()`)
-        assert.deepEqual(hits, { up: 'up', down: 'down', left: 'left', right: 'right', centre: 'none', grooves: ['none', 'none', 'none', 'none'] })
+        assert.deepEqual(keyAtPoint, {
+            up: 'up', down: 'down', left: 'left', right: 'right',
+            centre: 'none', grooves: ['none', 'none', 'none', 'none'],
+        })
     })
 
     test('arrow pad moves the cursor', async () => {
-        await b.open()
-        await b.click('1', '2', '3', 'left', 'left', '9', 'right', 'right', '0')
-        assert.equal((await b.screen()).input, '19230')
-        await b.click('equals', 'ac', 'up')
-        assert.equal((await b.screen()).input, '19230')
+        await browser.openPage()
+        await browser.clickKeys('1', '2', '3', 'left', 'left', '9', 'right', 'right', '0')
+        assert.equal((await browser.readScreen()).expression, '19230')
+        await browser.clickKeys('equals', 'allClear', 'up')
+        assert.equal((await browser.readScreen()).expression, '19230')
     })
 
     test('no key labels overlap each other', async () => {
-        await b.open(390, 844, { mobile: true })
-        const overlaps = await b.evaluate(`(() => {
-            const spans = [...document.querySelectorAll('.lbl > span')].filter((s) => s.textContent.trim() || s.children.length)
-            const boxes = spans.map((s) => s.getBoundingClientRect())
-            const hits = []
-            for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-                const a = boxes[i], c = boxes[j]
-                if (a.left < c.right - 1 && c.left < a.right - 1 && a.top < c.bottom - 1 && c.top < a.bottom - 1) hits.push(spans[i].textContent + ' / ' + spans[j].textContent)
+        await browser.openPage(390, 844, { mobile: true })
+        const overlaps = await browser.evaluate(`(() => {
+            const labels = [...document.querySelectorAll('.key-labels > span')].filter((label) => label.textContent.trim() || label.children.length)
+            const boxes = labels.map((label) => label.getBoundingClientRect())
+            const overlapping = (first, second) =>
+                first.left < second.right - 1 && second.left < first.right - 1 && first.top < second.bottom - 1 && second.top < first.bottom - 1
+            const found = []
+            for (let i = 0; i < boxes.length; i++) {
+                for (let j = i + 1; j < boxes.length; j++) {
+                    if (overlapping(boxes[i], boxes[j])) found.push(labels[i].textContent + ' / ' + labels[j].textContent)
+                }
             }
-            return hits
+            return found
         })()`)
         assert.deepEqual(overlaps, [])
     })
 
     test('buttons have accessible names', async () => {
-        await b.open()
-        const a11y = await b.evaluate(`({
-            unnamed: [...document.querySelectorAll('button')].filter((el) => !(el.getAttribute('aria-label') || el.textContent.trim())).map((el) => el.dataset.key),
-            notButtons: [...document.querySelectorAll('button')].filter((el) => el.type !== 'button').length,
-            live: document.getElementById('lcd').getAttribute('aria-live'),
-        })`)
-        assert.deepEqual(a11y, { unnamed: [], notButtons: 0, live: 'polite' })
+        await browser.openPage()
+        const accessibility = await browser.evaluate(`(() => {
+            const buttons = [...document.querySelectorAll('button')]
+            return {
+                unnamed: buttons.filter((button) => !(button.getAttribute('aria-label') || button.textContent.trim())).map((button) => button.dataset.key),
+                notPlainButtons: buttons.filter((button) => button.type !== 'button').length,
+                screenAnnounces: document.getElementById('screen').getAttribute('aria-live'),
+            }
+        })()`)
+        assert.deepEqual(accessibility, { unnamed: [], notPlainButtons: 0, screenAnnounces: 'polite' })
     })
 
     test('no errors were logged during any test', () => {
-        assert.deepEqual(b.errors, [])
+        assert.deepEqual(browser.pageErrors, [])
     })
 })
