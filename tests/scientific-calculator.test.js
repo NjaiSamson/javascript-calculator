@@ -73,10 +73,67 @@ describe('rounding and number format', () => {
     })
 })
 
+describe('typing fractions', () => {
+    test('⊟ on an empty screen gives an empty fraction, not Ans', () => {
+        assert.equal(expressionAfter('fraction'), '⌟')
+        assert.equal(answerAfter('fraction 3 down 4 equals'), '3⌟4')
+    })
+    test('⊟ right after an answer starts a new fraction, not Ans', () => {
+        assert.equal(answerAfter('2 add 2 equals fraction 1 down 8 equals'), '1⌟8')
+        assert.equal(answerAfter('2 add 2 equals shift fraction 1 right 1 right 2 equals'), '3⌟2')
+    })
+    test('▶ also moves from the top box to the bottom one', () => assert.equal(answerAfter('fraction 2 right 5 equals'), '2⌟5'))
+    test('a number typed first becomes the top', () => assert.equal(answerAfter('3 fraction 4 equals'), '3⌟4'))
+    test('▶ leaves the fraction so you can carry on', () => {
+        assert.equal(answerAfter('fraction 1 down 2 right add fraction 1 down 3 right equals'), '5⌟6')
+        assert.equal(answerAfter('1 fraction 2 right add 1 fraction 3 equals'), '5⌟6')
+    })
+    test('mixed fractions with SHIFT ⊟', () => {
+        assert.equal(answerAfter('shift fraction 2 right 1 right 4 equals'), '9⌟4')
+        assert.equal(answerAfter('2 shift fraction 1 down 4 equals'), '9⌟4')
+        assert.equal(answerAfter('shift fraction 2 right 1 right 4 equals shift fractionDecimal'), '2⌟1⌟4')
+    })
+    test('▲ and ▼ move between the top and bottom', () => {
+        assert.equal(answerAfter('fraction 1 down 5 up 2 equals'), '12⌟5')      // top becomes 12
+        assert.equal(answerAfter('fraction 1 down 3 up down 5 equals'), '1⌟35')  // bottom becomes 35
+    })
+    test('a fraction can be changed after typing it', () => {
+        assert.equal(answerAfter('fraction 1 down 3 up delete 2 equals'), '2⌟3')
+        assert.equal(answerAfter('fraction 1 down 3 delete 4 equals'), '1⌟4')
+        // after an answer: ◀ goes to the end, ◀ again into the bottom box, ▲ up to the top
+        assert.equal(answerAfter('fraction 1 down 3 equals left left up delete 2 equals'), '2⌟3')
+    })
+    test('each box can hold an expression', () => {
+        assert.equal(answerAfter('fraction 1 add 2 down 3 multiply 4 equals'), '1⌟4')
+        assert.equal(answerAfter('fraction squareRoot 2 down 2 equals'), '0.707106781187')
+    })
+    test('fractions work inside other things', () => {
+        assert.equal(answerAfter('fraction 1 down 3 right square equals'), '1⌟9')
+        assert.equal(answerAfter('negative fraction 3 down 4 equals'), '-3⌟4')
+        assert.equal(answerAfter('2 power fraction 1 down 2 equals'), '1.41421356237')
+    })
+    test('DEL on an empty fraction removes it', () => {
+        assert.equal(expressionAfter('5 add fraction delete'), '5+')
+        assert.equal(pressAndShow('fraction delete').expressionHtml, '<span class="cursor"></span>')
+    })
+    test('DEL next to a filled fraction steps into it instead of breaking it', () => {
+        assert.equal(answerAfter('fraction 1 down 3 right delete delete 4 equals'), '1⌟4')
+    })
+    test('an empty box is a Syntax ERROR', () => {
+        assert.equal(answerAfter('fraction equals'), 'Syntax ERROR')
+        assert.equal(answerAfter('fraction 1 equals'), 'Syntax ERROR')
+    })
+    test('the fraction is drawn as boxes, with the cursor in the top', () => {
+        const html = pressAndShow('fraction').expressionHtml
+        assert.match(html, /fraction-numerator"><span class="cursor"><\/span><span class="placeholder"><\/span><\/span>/)
+        assert.match(html, /fraction-denominator"><span class="placeholder"><\/span>/)
+    })
+})
+
 describe('fractions', () => {
     test('exact answers show as fractions', () => {
         assert.equal(answerAfter('1 divide 3 equals'), '1⌟3')
-        assert.equal(answerAfter('1 fraction 2 add 1 fraction 3 equals'), '5⌟6')
+        assert.equal(answerAfter('1 fraction 2 right add 1 fraction 3 equals'), '5⌟6')
     })
     test('decimals that are exact fractions', () => assert.equal(answerAfter('decimalPoint 1 add decimalPoint 2 equals'), '3⌟10'))
     test('S⇔D switches between fraction and decimal', () => {
@@ -87,8 +144,8 @@ describe('fractions', () => {
     test('≈ (SHIFT =) gives a decimal', () => assert.equal(answerAfter('3 divide 4 shift equals'), '0.75'))
     test('mixed fractions', () => {
         assert.equal(answerAfter('7 divide 4 equals shift fractionDecimal'), '1⌟3⌟4')
-        assert.equal(answerAfter('1 fraction 1 fraction 2 add 1 equals'), '5⌟2')
-        assert.equal(answerAfter('1 fraction 1 fraction 2 add 1 equals shift fractionDecimal'), '2⌟1⌟2')
+        assert.equal(answerAfter('1 shift fraction 1 right 2 right add 1 equals'), '5⌟2')
+        assert.equal(answerAfter('1 shift fraction 1 right 2 right add 1 equals shift fractionDecimal'), '2⌟1⌟2')
     })
     test('negative fractions', () => assert.equal(answerAfter('negative 3 fraction 4 equals'), '-3⌟4'))
     test('irrational answers stay decimal', () => assert.equal(answerAfter('squareRoot 2 equals'), '1.41421356237'))

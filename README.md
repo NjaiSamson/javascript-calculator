@@ -95,7 +95,11 @@ Each key has up to three functions. Press **SHIFT** (gold labels) or **ALPHA** (
 
 ### How some keys work
 
-- **Starting with an operator** uses the last answer: pressing `+ 5` gives `Ans+5`. A digit or function starts a new calculation.
+- **Fractions:** **⊟** gives an empty fraction with the cursor in the top box. Type the top, press **▼** (or **▶**) for the bottom, then **▶** to leave the fraction and carry on. **SHIFT ⊟** gives a mixed fraction: whole number, then top, then bottom, moving with **▶**.
+  - If you've just typed a number, ⊟ uses it as the top (or as the whole number, for SHIFT ⊟).
+  - Each box can hold a whole expression, like `(1+2)/3`.
+  - **▲** and **▼** move between the top and bottom to change them. DEL on an empty fraction removes it.
+- **Starting with an operator** uses the last answer: pressing `+ 5` gives `Ans+5`. A digit, function or fraction starts a new calculation.
 - **STO:** after an answer (or with an expression typed), press **STO** then a variable's key. You don't need ALPHA. For example, **STO** **(−)** stores the value in A.
 - **M+ / M−:** add the current answer, or the typed expression, to M. The **M** indicator shows while M isn't zero.
 - **Degrees, minutes, seconds:** type `12°30°15°`. Pressing °′″ on a decimal answer switches it to d°m′s″, and pressing it again switches back.
